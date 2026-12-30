@@ -41,7 +41,7 @@ ABSOLUTE_TIMEOUT_MINUTES = int(os.environ.get("SESSION_ABSOLUTE_MINUTES", "120")
 OTP_TTL_MINUTES = int(os.environ.get("OTP_TTL_MINUTES", "5"))
 OTP_MAX_ATTEMPTS = 5
 STRICT_IP_BINDING = os.environ.get("STRICT_IP_BINDING", "false").lower() == "true"
-DEMO_SHOW_OTP = os.environ.get("DEMO_SHOW_OTP", "true").lower() == "true"
+DEMO_SHOW_OTP = os.environ.get("DEMO_SHOW_OTP", "false").lower() == "true"
 SESSION_COOKIE_SECURE = os.environ.get("SESSION_COOKIE_SECURE", "false").lower() == "true"
 
 # Role-Based Access Control (RBAC) permission matrix
