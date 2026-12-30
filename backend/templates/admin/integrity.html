@@ -1,0 +1,53 @@
+{% extends 'base.html' %}
+
+{% block content %}
+<h2 style="margin-top: 0;">HMAC-SHA256 Data Integrity Scanner</h2>
+<div class="admin-nav">
+    <a href="{{ url_for('admin_dashboard') }}" class="btn btn-outline">Overview</a>
+    <a href="{{ url_for('admin_users') }}" class="btn btn-outline">Users &amp; RBAC</a>
+    <a href="{{ url_for('admin_kms') }}" class="btn btn-outline">Key Management (KMS)</a>
+    <a href="{{ url_for('admin_integrity') }}" class="btn btn-primary">MAC Integrity</a>
+    <a href="{{ url_for('admin_db_inspector') }}" class="btn btn-outline">DB Ciphertext Inspector</a>
+    <a href="{{ url_for('admin_sessions') }}" class="btn btn-outline">Sessions</a>
+    <a href="{{ url_for('admin_audit') }}" class="btn btn-outline">Audit Logs</a>
+</div>
+
+<div class="alert {{ 'alert-success' if report.all_valid else 'alert-danger' }}">
+    {% if report.all_valid %}
+    <strong><i class="fa-solid fa-shield-check"></i> ALL INTEGRITY CHECKS PASSED:</strong>&nbsp; {{ report.total_checked }} records verified across {{ report.tables|length }} tables (0 tampered).
+    {% else %}
+    <strong><i class="fa-solid fa-triangle-exclamation"></i> TAMPER ALERT:</strong>&nbsp; {{ report.total_tampered }} tampered record(s) detected out of {{ report.total_checked }}!
+    {% endif %}
+</div>
+
+<div class="table-card">
+    <table>
+        <thead>
+            <tr>
+                <th>Table</th>
+                <th>Total Rows</th>
+                <th>Verified</th>
+                <th>Tampered IDs</th>
+                <th>Status</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for tbl, res in report.tables.items() %}
+            <tr>
+                <td class="mono"><strong>{{ tbl }}</strong></td>
+                <td>{{ res.total }}</td>
+                <td>{{ res.verified }}</td>
+                <td class="mono">{{ res.tampered_ids if res.tampered_ids else 'None' }}</td>
+                <td>
+                    {% if res.tampered_ids %}
+                    <span class="badge-mac-bad">TAMPERED</span>
+                    {% else %}
+                    <span class="badge-mac-ok">VERIFIED</span>
+                    {% endif %}
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% endblock %}

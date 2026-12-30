@@ -18,10 +18,14 @@
             Requested on: {{ req.request_date }}
         </div>
         <div style="display: flex; gap: 0.5rem;">
-            <a href="{{ url_for('update_request', request_id=req.id, status='accepted') }}" class="btn btn-success"
-                style="flex: 1; text-align: center;">Accept</a>
-            <a href="{{ url_for('update_request', request_id=req.id, status='rejected') }}" class="btn btn-danger"
-                style="flex: 1; text-align: center;">Reject</a>
+            <form action="{{ url_for('update_request', request_id=req.id, status='accepted') }}" method="POST" style="flex: 1;">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <button type="submit" class="btn btn-success" style="width: 100%;">Accept</button>
+            </form>
+            <form action="{{ url_for('update_request', request_id=req.id, status='rejected') }}" method="POST" style="flex: 1;">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <button type="submit" class="btn btn-danger" style="width: 100%;">Reject</button>
+            </form>
         </div>
     </div>
     {% endfor %}

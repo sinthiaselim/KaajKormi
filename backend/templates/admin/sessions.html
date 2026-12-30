@@ -1,0 +1,58 @@
+{% extends 'base.html' %}
+
+{% block content %}
+<h2 style="margin-top: 0;">Server-Side Sessions</h2>
+<div class="admin-nav">
+    <a href="{{ url_for('admin_dashboard') }}" class="btn btn-outline">Overview</a>
+    <a href="{{ url_for('admin_users') }}" class="btn btn-outline">Users &amp; RBAC</a>
+    <a href="{{ url_for('admin_kms') }}" class="btn btn-outline">Key Management (KMS)</a>
+    <a href="{{ url_for('admin_integrity') }}" class="btn btn-outline">MAC Integrity</a>
+    <a href="{{ url_for('admin_db_inspector') }}" class="btn btn-outline">DB Ciphertext Inspector</a>
+    <a href="{{ url_for('admin_sessions') }}" class="btn btn-primary">Sessions</a>
+    <a href="{{ url_for('admin_audit') }}" class="btn btn-outline">Audit Logs</a>
+</div>
+
+<div class="table-card">
+    <table>
+        <thead>
+            <tr>
+                <th>ID</th>
+                <th>User</th>
+                <th>Role</th>
+                <th>Token Hash (SHA-256)</th>
+                <th>Last Activity</th>
+                <th>Expires</th>
+                <th>Status</th>
+                <th>Action</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for s in sessions %}
+            <tr>
+                <td>#{{ s.id }}</td>
+                <td>{{ s.user_name }} (#{{ s.user_id }})</td>
+                <td><span class="role-badge role-{{ s.role }}">{{ s.role }}</span></td>
+                <td class="mono">{{ s.token_hash }}</td>
+                <td style="font-size: 0.8rem;">{{ s.last_activity }}</td>
+                <td style="font-size: 0.8rem;">{{ s.expires_at }}</td>
+                <td>
+                    {% if s.is_revoked %}
+                    <span class="badge-mac-bad">REVOKED</span>
+                    {% else %}
+                    <span class="badge-mac-ok">ACTIVE</span>
+                    {% endif %}
+                </td>
+                <td>
+                    {% if not s.is_revoked %}
+                    <form action="{{ url_for('admin_revoke_session', sess_id=s.id) }}" method="POST" style="margin: 0;">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                        <button type="submit" class="btn btn-danger" style="padding: 0.25rem 0.6rem; font-size: 0.75rem;">Revoke</button>
+                    </form>
+                    {% else %}—{% endif %}
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% endblock %}

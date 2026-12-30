@@ -1,2 +1,7 @@
 __pycache__/
 *.pyc
+backend/kms_store/
+backend/*.db
+backend/*.db-journal
+.env
+

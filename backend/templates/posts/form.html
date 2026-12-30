@@ -1,0 +1,31 @@
+{% extends 'base.html' %}
+
+{% block content %}
+<div style="max-width: 680px; margin: 0 auto;">
+    <a href="{{ url_for('list_posts') }}" class="btn btn-outline" style="margin-bottom: 1rem;">&larr; Back to Posts</a>
+    <div class="card">
+        <h2 style="margin-top: 0;">{{ 'Create New Post' if mode == 'create' else 'Edit Post' }}</h2>
+        <p class="text-muted" style="font-size: 0.9rem;">Title and content are automatically encrypted with from-scratch <strong>ECC-ElGamal (secp256k1)</strong> and authenticated with <strong>HMAC-SHA256</strong> before saving.</p>
+        <form method="POST">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <div class="form-group">
+                <label class="form-label">Title <span class="badge-ecc">ECC-ElGamal</span></label>
+                <input type="text" name="title" class="form-control" value="{{ post.title if post else '' }}" required>
+            </div>
+            <div class="form-group">
+                <label class="form-label">Category</label>
+                <select name="category" class="form-select">
+                    {% for cat in ['general', 'electrician', 'plumber', 'cleaner', 'house_help', 'driver', 'painter', 'ac_repair', 'safety'] %}
+                    <option value="{{ cat }}" {% if post and post.category == cat %}selected{% endif %}>{{ cat|replace('_', ' ')|title }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="form-group">
+                <label class="form-label">Content <span class="badge-ecc">ECC-ElGamal</span></label>
+                <textarea name="content" class="form-control" rows="6" required>{{ post.content if post else '' }}</textarea>
+            </div>
+            <button type="submit" class="btn btn-primary" style="width: 100%;">{{ 'Publish Encrypted Post' if mode == 'create' else 'Save & Re-Encrypt Post' }}</button>
+        </form>
+    </div>
+</div>
+{% endblock %}

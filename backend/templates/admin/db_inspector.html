@@ -1,0 +1,77 @@
+{% extends 'base.html' %}
+
+{% block content %}
+<h2 style="margin-top: 0;">Database Ciphertext vs. Decrypted Inspector</h2>
+<p class="text-muted">Live proof that all critical data (PII, posts, passwords, and private keys) is stored encrypted/hashed in the database.</p>
+<div class="admin-nav">
+    <a href="{{ url_for('admin_dashboard') }}" class="btn btn-outline">Overview</a>
+    <a href="{{ url_for('admin_users') }}" class="btn btn-outline">Users &amp; RBAC</a>
+    <a href="{{ url_for('admin_kms') }}" class="btn btn-outline">Key Management (KMS)</a>
+    <a href="{{ url_for('admin_integrity') }}" class="btn btn-outline">MAC Integrity</a>
+    <a href="{{ url_for('admin_db_inspector') }}" class="btn btn-primary">DB Ciphertext Inspector</a>
+    <a href="{{ url_for('admin_sessions') }}" class="btn btn-outline">Sessions</a>
+    <a href="{{ url_for('admin_audit') }}" class="btn btn-outline">Audit Logs</a>
+</div>
+
+<h3>Users Table <span class="badge-rsa">RSA Encrypted PII + Salted PBKDF2-HMAC-SHA256</span></h3>
+<div class="table-card" style="margin-bottom: 1.5rem;">
+    <table>
+        <thead>
+            <tr><th>ID</th><th>Role</th><th>Stored Name (DB)</th><th>Decrypted Name</th><th>Stored Password Hash</th><th>MAC</th></tr>
+        </thead>
+        <tbody>
+            {% for u in users_preview %}
+            <tr>
+                <td>#{{ u.id }}</td>
+                <td>{{ u.role }}</td>
+                <td class="mono" style="max-width: 240px;">{{ u.name_enc }}</td>
+                <td><strong>{{ u.name_dec }}</strong><br><small class="text-muted">{{ u.email_dec }}</small></td>
+                <td class="mono" style="max-width: 200px;">{{ u.password_hash }}</td>
+                <td class="mono">{{ u.mac_tag }}</td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+
+<h3>Posts Table <span class="badge-ecc">ECC-ElGamal Encrypted</span></h3>
+<div class="table-card" style="margin-bottom: 1.5rem;">
+    <table>
+        <thead>
+            <tr><th>ID</th><th>Key ID</th><th>Stored Title (DB)</th><th>Decrypted Title</th><th>MAC</th></tr>
+        </thead>
+        <tbody>
+            {% for p in posts_preview %}
+            <tr>
+                <td>#{{ p.id }}</td>
+                <td class="mono">{{ p.key_id }}</td>
+                <td class="mono" style="max-width: 280px;">{{ p.title_enc }}</td>
+                <td><strong>{{ p.title_dec }}</strong></td>
+                <td class="mono">{{ p.mac_tag }}</td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+
+<h3>Encryption Keys Table <span class="badge-rsa">Cross-Algorithm Wrapped Private Keys</span></h3>
+<div class="table-card">
+    <table>
+        <thead>
+            <tr><th>Key ID</th><th>Alg</th><th>Status</th><th>Wrapped By</th><th>Stored Private Key (Encrypted in DB)</th><th>MAC</th></tr>
+        </thead>
+        <tbody>
+            {% for k in keys_preview %}
+            <tr>
+                <td class="mono">{{ k.key_id }}</td>
+                <td>{{ k.algorithm }} v{{ k.version }}</td>
+                <td>{{ k.status }}</td>
+                <td class="mono">{{ k.wrapped_by }}</td>
+                <td class="mono" style="max-width: 260px;">{{ k.priv_enc }}</td>
+                <td class="mono">{{ k.mac_tag }}</td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% endblock %}

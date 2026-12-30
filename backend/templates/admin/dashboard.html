@@ -1,0 +1,47 @@
+{% extends 'base.html' %}
+
+{% block content %}
+<h2 style="margin-top: 0;">Admin Security Console <span class="role-badge role-admin">RBAC Protected</span></h2>
+<p class="text-muted">Active Database Engine: <strong>{{ db_engine|upper }}</strong> &bull; Dual Asymmetric Crypto: <strong>From-Scratch RSA + ECC-ElGamal (secp256k1)</strong></p>
+
+<div class="admin-nav">
+    <a href="{{ url_for('admin_dashboard') }}" class="btn btn-primary">Overview</a>
+    <a href="{{ url_for('admin_users') }}" class="btn btn-outline">Users &amp; RBAC</a>
+    <a href="{{ url_for('admin_kms') }}" class="btn btn-outline">Key Management (KMS)</a>
+    <a href="{{ url_for('admin_integrity') }}" class="btn btn-outline">MAC Integrity</a>
+    <a href="{{ url_for('admin_db_inspector') }}" class="btn btn-outline">DB Ciphertext Inspector</a>
+    <a href="{{ url_for('admin_sessions') }}" class="btn btn-outline">Sessions</a>
+    <a href="{{ url_for('admin_audit') }}" class="btn btn-outline">Audit Logs</a>
+</div>
+
+<div class="stats-grid">
+    <div class="stat-card"><div class="stat-value">{{ stats.users }}</div><div class="stat-label">Encrypted Users</div></div>
+    <div class="stat-card"><div class="stat-value">{{ stats.posts }}</div><div class="stat-label">Encrypted Posts</div></div>
+    <div class="stat-card"><div class="stat-value">{{ stats.encryption_keys }}</div><div class="stat-label">KMS Keys</div></div>
+    <div class="stat-card"><div class="stat-value">{{ stats.active_sessions }}</div><div class="stat-label">Active Sessions</div></div>
+    <div class="stat-card"><div class="stat-value">{{ stats.audit_logs }}</div><div class="stat-label">Audit Events</div></div>
+    <div class="stat-card">
+        <div class="stat-value" style="color: {{ '#16a34a' if integrity.all_valid else '#dc2626' }};">
+            {{ 'PASS' if integrity.all_valid else 'ALERT' }}
+        </div>
+        <div class="stat-label">HMAC Integrity ({{ integrity.total_checked }} rows)</div>
+    </div>
+</div>
+
+<div class="card">
+    <h3 style="margin-top: 0;">Active Asymmetric Public Keys (Key Distribution)</h3>
+    <p class="text-muted" style="font-size: 0.85rem;">Public distribution endpoint: <a href="{{ url_for('api_public_keys') }}" target="_blank"><code>/api/kms/public-keys</code></a> (private keys are never exposed).</p>
+    <div style="display: grid; gap: 1rem;">
+        <div>
+            <span class="badge-rsa">RSA ({{ pub_keys.RSA.key_id }})</span>
+            <span class="mono" style="margin-left: 0.5rem;">{{ pub_keys.RSA.fingerprint }}</span>
+            <br><small class="text-muted">Encrypts user PII (name, email, phone, address), 2FA OTPs, TOTP secrets, and wraps ECC private keys + MAC key.</small>
+        </div>
+        <div>
+            <span class="badge-ecc">ECC-ElGamal ({{ pub_keys.ECC.key_id }})</span>
+            <span class="mono" style="margin-left: 0.5rem;">{{ pub_keys.ECC.fingerprint }}</span>
+            <br><small class="text-muted">Encrypts posts, worker skills, messages, reviews, payment details, audit details, and wraps RSA private keys + blind index key.</small>
+        </div>
+    </div>
+</div>
+{% endblock %}

@@ -1,0 +1,53 @@
+{% extends 'base.html' %}
+
+{% block content %}
+<div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.5rem; flex-wrap: wrap; gap: 1rem;">
+    <div>
+        <h2 style="margin: 0;">Community &amp; Service Posts</h2>
+        <p class="text-muted" style="margin: 0.25rem 0 0;">Every post is encrypted with <strong>ECC-ElGamal (secp256k1)</strong> and verified with <strong>HMAC-SHA256</strong>.</p>
+    </div>
+    <a href="{{ url_for('create_post') }}" class="btn btn-primary"><i class="fa-solid fa-plus" style="margin-right: 0.4rem;"></i> New Post</a>
+</div>
+
+{% if posts %}
+<div style="display: grid; gap: 1.25rem;">
+    {% for post in posts %}
+    <div class="card">
+        <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; flex-wrap: wrap;">
+            <div>
+                <h3 style="margin: 0 0 0.25rem;">
+                    <a href="{{ url_for('view_post', post_id=post.id) }}" style="color: var(--text-color); text-decoration: none;">{{ post.title }}</a>
+                </h3>
+                <div class="card-meta" style="margin-bottom: 0.5rem;">
+                    By <strong>{{ post.author_name }}</strong>
+                    <span class="role-badge role-{{ post.author_role }}">{{ post.author_role }}</span>
+                    &bull; {{ post.category|replace('_', ' ')|title }}
+                    &bull; {{ post.created_at }}
+                </div>
+            </div>
+            <div style="display: flex; gap: 0.4rem; flex-wrap: wrap;">
+                <span class="badge-ecc">ECC: {{ post.key_id }}</span>
+                {% if post.mac_valid %}
+                <span class="badge-mac-ok"><i class="fa-solid fa-check"></i> HMAC OK</span>
+                {% else %}
+                <span class="badge-mac-bad"><i class="fa-solid fa-triangle-exclamation"></i> TAMPERED</span>
+                {% endif %}
+            </div>
+        </div>
+        <p style="margin: 0.75rem 0 1rem; color: #334155;">{{ post.content[:260] }}{% if post.content|length > 260 %}...{% endif %}</p>
+        <div style="display: flex; gap: 0.5rem; align-items: center;">
+            <a href="{{ url_for('view_post', post_id=post.id) }}" class="btn btn-outline" style="padding: 0.4rem 0.9rem; font-size: 0.85rem;">View Post</a>
+            {% if post.can_edit %}
+            <a href="{{ url_for('edit_post', post_id=post.id) }}" class="btn btn-outline" style="padding: 0.4rem 0.9rem; font-size: 0.85rem;">Edit</a>
+            {% endif %}
+        </div>
+    </div>
+    {% endfor %}
+</div>
+{% else %}
+<div class="card" style="text-align: center; padding: 3rem;">
+    <p class="text-muted">No posts yet. Create the first encrypted post!</p>
+    <a href="{{ url_for('create_post') }}" class="btn btn-primary">Create Post</a>
+</div>
+{% endif %}
+{% endblock %}

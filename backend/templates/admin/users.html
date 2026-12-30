@@ -1,0 +1,66 @@
+{% extends 'base.html' %}
+
+{% block content %}
+<h2 style="margin-top: 0;">Users &amp; Role-Based Access Control (RBAC)</h2>
+<div class="admin-nav">
+    <a href="{{ url_for('admin_dashboard') }}" class="btn btn-outline">Overview</a>
+    <a href="{{ url_for('admin_users') }}" class="btn btn-primary">Users &amp; RBAC</a>
+    <a href="{{ url_for('admin_kms') }}" class="btn btn-outline">Key Management (KMS)</a>
+    <a href="{{ url_for('admin_integrity') }}" class="btn btn-outline">MAC Integrity</a>
+    <a href="{{ url_for('admin_db_inspector') }}" class="btn btn-outline">DB Ciphertext Inspector</a>
+    <a href="{{ url_for('admin_sessions') }}" class="btn btn-outline">Sessions</a>
+    <a href="{{ url_for('admin_audit') }}" class="btn btn-outline">Audit Logs</a>
+</div>
+
+<div class="table-card">
+    <table>
+        <thead>
+            <tr>
+                <th>ID</th>
+                <th>Name (Decrypted)</th>
+                <th>Email (Decrypted)</th>
+                <th>Role</th>
+                <th>MAC</th>
+                <th>Status</th>
+                <th>Actions</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for u in users %}
+            <tr>
+                <td>#{{ u.id }}</td>
+                <td>{{ u.name }}</td>
+                <td>{{ u.email }}</td>
+                <td>
+                    <form action="{{ url_for('admin_update_role', user_id=u.id) }}" method="POST" style="display: flex; gap: 0.35rem; align-items: center;">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                        <select name="role" class="form-select" style="padding: 0.3rem; font-size: 0.85rem; width: auto;">
+                            {% for r in ['customer', 'worker', 'admin'] %}
+                            <option value="{{ r }}" {% if u.role == r %}selected{% endif %}>{{ r|title }}</option>
+                            {% endfor %}
+                        </select>
+                        <button type="submit" class="btn btn-outline" style="padding: 0.3rem 0.6rem; font-size: 0.8rem;">Set</button>
+                    </form>
+                </td>
+                <td>
+                    {% if u.mac_valid %}<span class="badge-mac-ok">OK</span>{% else %}<span class="badge-mac-bad">BAD</span>{% endif %}
+                </td>
+                <td>{{ 'Active' if u.is_active else 'Disabled' }}</td>
+                <td>
+                    {% if u.id != current_user.id %}
+                    <form action="{{ url_for('admin_toggle_user_active', user_id=u.id) }}" method="POST" style="margin: 0;">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                        <button type="submit" class="btn {{ 'btn-danger' if u.is_active else 'btn-success' }}" style="padding: 0.3rem 0.65rem; font-size: 0.8rem;">
+                            {{ 'Disable' if u.is_active else 'Enable' }}
+                        </button>
+                    </form>
+                    {% else %}
+                    <span class="text-muted">You</span>
+                    {% endif %}
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% endblock %}

@@ -4,15 +4,14 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>KaajKormi - Service Provider Platform</title>
+    <title>KaajKormi - Secure Service Platform</title>
     <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700&display=swap"
         rel="stylesheet">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <style>
-        /* Embedding some critical styles just in case css fails to load initially */
         body {
-            font-family: 'Inter', sans-serif;
+            font-family: 'Poppins', sans-serif;
             background-color: #f3f4f6;
             margin: 0;
         }
@@ -22,21 +21,29 @@
 <body>
     <nav class="navbar">
         <div class="container nav-container">
-            <a href="/" class="logo">KaajKormi</a>
-            <div class="nav-links">
-                {% if session.get('user_id') %}
-                <span class="nav-item">Hello, {{ session.get('user_name') }}</span>
-                {% if session.get('role') == 'customer' %}
+            <a href="/" class="logo">KaajKormi <span class="sec-pill" title="From-scratch RSA + ECC-ElGamal + HMAC-SHA256">E2E Secured</span></a>
+            <div class="nav-links" style="gap: 1.15rem; flex-wrap: wrap;">
+                {% if current_user %}
+                <span class="nav-item">{{ current_user.name }} <span class="role-badge role-{{ current_user.role }}">{{ current_user.role|upper }}</span></span>
+                {% if current_user.role == 'customer' %}
                 <a href="{{ url_for('customer_dashboard') }}" class="nav-link">Find Workers</a>
                 <a href="{{ url_for('my_requests') }}" class="nav-link">My Requests</a>
-                <a href="{{ url_for('view_messages') }}" class="nav-link">Messages</a>
-                {% else %}
+                {% elif current_user.role == 'worker' %}
                 <a href="{{ url_for('worker_dashboard') }}" class="nav-link">Home</a>
                 <a href="{{ url_for('worker_requests') }}" class="nav-link">Requests</a>
                 <a href="{{ url_for('worker_history') }}" class="nav-link">History</a>
-                <a href="{{ url_for('view_messages') }}" class="nav-link">Messages</a>
+                {% else %}
+                <a href="{{ url_for('admin_dashboard') }}" class="nav-link">Admin</a>
+                <a href="{{ url_for('admin_kms') }}" class="nav-link">KMS</a>
+                <a href="{{ url_for('admin_integrity') }}" class="nav-link">Integrity</a>
                 {% endif %}
-                <a href="{{ url_for('logout') }}" class="btn btn-outline">Logout</a>
+                <a href="{{ url_for('list_posts') }}" class="nav-link">Posts</a>
+                <a href="{{ url_for('view_messages') }}" class="nav-link">Messages</a>
+                <a href="{{ url_for('view_profile') }}" class="nav-link">Profile</a>
+                <form action="{{ url_for('logout') }}" method="POST" style="display: inline; margin: 0;">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                    <button type="submit" class="btn btn-outline" style="padding: 0.45rem 0.9rem;">Logout</button>
+                </form>
                 {% else %}
                 <a href="{{ url_for('login') }}" class="nav-link">Login</a>
                 <a href="{{ url_for('register') }}" class="btn btn-primary">Register</a>
@@ -45,10 +52,9 @@
         </div>
     </nav>
 
-    <!-- Full width hero block -->
     {% block hero %}{% endblock %}
 
-    <div class="container main-content">
+    <div class="container main-content" style="margin-top: 1.5rem;">
         {% with messages = get_flashed_messages(with_categories=true) %}
         {% if messages %}
         <div class="flash-messages">
@@ -63,7 +69,7 @@
     </div>
 
     <footer class="footer">
-        <p>&copy; 2025 KaajKormi. All rights reserved.</p>
+        <p>&copy; 2026 KaajKormi &mdash; Secured with from-scratch <strong>RSA</strong>, <strong>ECC-ElGamal (secp256k1)</strong>, <strong>PBKDF2-HMAC-SHA256</strong> &amp; <strong>HMAC-SHA256</strong>.</p>
     </footer>
 </body>
 

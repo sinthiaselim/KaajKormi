@@ -1,0 +1,47 @@
+{% extends 'base.html' %}
+
+{% block content %}
+<div style="max-width: 780px; margin: 0 auto;">
+    <a href="{{ url_for('list_posts') }}" class="btn btn-outline" style="margin-bottom: 1rem;">&larr; Back to Posts</a>
+    <div class="card">
+        <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; flex-wrap: wrap;">
+            <div>
+                <h1 style="margin: 0 0 0.4rem;">{{ post.title }}</h1>
+                <p class="text-muted" style="margin: 0;">
+                    Posted by <strong>{{ post.author_name }}</strong>
+                    <span class="role-badge role-{{ post.author_role }}">{{ post.author_role }}</span>
+                    &bull; {{ post.category|replace('_', ' ')|title }}
+                    &bull; {{ post.created_at }}
+                </p>
+            </div>
+            <div style="display: flex; gap: 0.4rem;">
+                <span class="badge-ecc">ECC-ElGamal</span>
+                {% if post.mac_valid %}
+                <span class="badge-mac-ok"><i class="fa-solid fa-shield-check"></i> HMAC Verified</span>
+                {% else %}
+                <span class="badge-mac-bad"><i class="fa-solid fa-triangle-exclamation"></i> TAMPER DETECTED</span>
+                {% endif %}
+            </div>
+        </div>
+
+        <hr style="border: none; border-top: 1px solid var(--border-color); margin: 1.25rem 0;">
+        <div style="white-space: pre-wrap; font-size: 1.05rem; line-height: 1.75; color: #1e293b;">{{ post.content }}</div>
+
+        <div class="crypto-note" style="text-align: left; margin-top: 1.75rem;">
+            <strong>Encryption Metadata:</strong> Key ID <span class="mono">{{ post.key_id }}</span><br>
+            <strong>HMAC-SHA256 Tag:</strong> <span class="mono">{{ post.mac_tag }}</span><br>
+            <strong>Stored Title Ciphertext Preview:</strong> <span class="mono">{{ post.title_cipher_preview }}</span>
+        </div>
+
+        {% if post.can_edit %}
+        <div style="display: flex; gap: 0.75rem; margin-top: 1.5rem;">
+            <a href="{{ url_for('edit_post', post_id=post.id) }}" class="btn btn-primary">Edit Post</a>
+            <form action="{{ url_for('delete_post', post_id=post.id) }}" method="POST" onsubmit="return confirm('Delete this post?');" style="margin: 0;">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <button type="submit" class="btn btn-danger">Delete</button>
+            </form>
+        </div>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}

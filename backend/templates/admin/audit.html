@@ -1,0 +1,43 @@
+{% extends 'base.html' %}
+
+{% block content %}
+<h2 style="margin-top: 0;">Tamper-Evident Audit Logs (HMAC-Chained)</h2>
+<div class="admin-nav">
+    <a href="{{ url_for('admin_dashboard') }}" class="btn btn-outline">Overview</a>
+    <a href="{{ url_for('admin_users') }}" class="btn btn-outline">Users &amp; RBAC</a>
+    <a href="{{ url_for('admin_kms') }}" class="btn btn-outline">Key Management (KMS)</a>
+    <a href="{{ url_for('admin_integrity') }}" class="btn btn-outline">MAC Integrity</a>
+    <a href="{{ url_for('admin_db_inspector') }}" class="btn btn-outline">DB Ciphertext Inspector</a>
+    <a href="{{ url_for('admin_sessions') }}" class="btn btn-outline">Sessions</a>
+    <a href="{{ url_for('admin_audit') }}" class="btn btn-primary">Audit Logs</a>
+</div>
+
+<div class="table-card">
+    <table>
+        <thead>
+            <tr>
+                <th>ID</th>
+                <th>Time (UTC)</th>
+                <th>Actor</th>
+                <th>Event</th>
+                <th>Target</th>
+                <th>Details (ECC-Decrypted)</th>
+                <th>Prev MAC &rarr; MAC</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for l in logs %}
+            <tr>
+                <td>#{{ l.id }}</td>
+                <td style="font-size: 0.78rem; white-space: nowrap;">{{ l.created_at }}</td>
+                <td>{{ '#' ~ l.actor_id if l.actor_id else 'anon' }}</td>
+                <td><span class="mono"><strong>{{ l.event_type }}</strong></span></td>
+                <td class="mono">{{ l.target }}</td>
+                <td style="font-size: 0.85rem;">{{ l.details }}</td>
+                <td class="mono" style="font-size: 0.72rem;">{{ l.prev_mac }}<br>&rarr; {{ l.mac_tag }}</td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% endblock %}

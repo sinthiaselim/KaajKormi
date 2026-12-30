@@ -1,0 +1,32 @@
+{% extends 'base.html' %}
+
+{% block content %}
+<div class="auth-card card">
+    <div class="auth-header">
+        <h2><i class="fa-solid fa-lock" style="color: var(--primary-color);"></i> Two-Step Verification</h2>
+        <p class="text-muted">Step 2 of 2: Enter your 6-digit verification code</p>
+    </div>
+
+    {% if demo_otp %}
+    <div class="alert alert-info" style="flex-direction: column; align-items: flex-start; gap: 0.25rem;">
+        <strong>Lab Demo Mode &mdash; Your One-Time Code:</strong>
+        <span style="font-size: 1.5rem; letter-spacing: 0.25rem; font-weight: 700;">{{ demo_otp }}</span>
+        <small>Stored salted &amp; hashed + RSA-encrypted in the database (expires in 5 min).</small>
+    </div>
+    {% endif %}
+
+    <form method="POST">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <div class="form-group">
+            <label for="code" class="form-label">6-Digit OTP {% if has_totp %}or Authenticator TOTP{% endif %}</label>
+            <input type="text" class="form-control" id="code" name="code" maxlength="6" pattern="[0-9]{6}"
+                inputmode="numeric" placeholder="000000" required autofocus
+                style="text-align: center; font-size: 1.4rem; letter-spacing: 0.35rem;">
+        </div>
+        <button type="submit" class="btn btn-primary" style="width: 100%">Verify &amp; Sign In</button>
+    </form>
+    <p style="text-align: center; margin-top: 1rem;">
+        <a href="{{ url_for('login') }}">Back to Login</a>
+    </p>
+</div>
+{% endblock %}

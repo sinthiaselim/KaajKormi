@@ -1,0 +1,125 @@
+{% extends 'base.html' %}
+
+{% block content %}
+<div style="max-width: 900px; margin: 0 auto;">
+    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.5rem; flex-wrap: wrap; gap: 1rem;">
+        <div>
+            <h2 style="margin: 0;">My Profile</h2>
+            <p class="text-muted" style="margin: 0.25rem 0 0;">Automatically decrypted on retrieval &amp; MAC-verified.</p>
+        </div>
+        <a href="{{ url_for('edit_profile') }}" class="btn btn-primary"><i class="fa-solid fa-pen-to-square" style="margin-right: 0.4rem;"></i> Edit Profile</a>
+    </div>
+
+    <div class="card" style="margin-bottom: 1.5rem;">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem;">
+            <h3 style="margin: 0;">Personal Information <span class="badge-rsa">RSA Encrypted</span></h3>
+            {% if profile.mac_valid %}
+            <span class="badge-mac-ok"><i class="fa-solid fa-check"></i> HMAC Verified</span>
+            {% else %}
+            <span class="badge-mac-bad"><i class="fa-solid fa-triangle-exclamation"></i> MAC MISMATCH</span>
+            {% endif %}
+        </div>
+        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 1.25rem;">
+            <div><strong>Full Name:</strong><br>{{ profile.name }}</div>
+            <div><strong>Email:</strong><br>{{ profile.email }}</div>
+            <div><strong>Phone:</strong><br>{{ profile.phone or '—' }}</div>
+            <div><strong>Role:</strong><br><span class="role-badge role-{{ profile.role }}">{{ profile.role|upper }}</span></div>
+            <div style="grid-column: 1 / -1;"><strong>Address:</strong><br>{{ profile.address or '—' }}</div>
+        </div>
+    </div>
+
+    {% if worker_profile %}
+    <div class="card" style="margin-bottom: 1.5rem;">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem;">
+            <h3 style="margin: 0;">Worker Profile <span class="badge-ecc">ECC-ElGamal Encrypted Skills</span></h3>
+            {% if worker_profile.mac_valid %}
+            <span class="badge-mac-ok"><i class="fa-solid fa-check"></i> HMAC Verified</span>
+            {% else %}
+            <span class="badge-mac-bad">MAC MISMATCH</span>
+            {% endif %}
+        </div>
+        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 1rem;">
+            <div><strong>Category:</strong><br>{{ worker_profile.job_category|replace('_', ' ')|title }}</div>
+            <div><strong>Hourly Wage:</strong><br>৳{{ worker_profile.wage }}</div>
+            <div><strong>Experience:</strong><br>{{ worker_profile.experience }} years</div>
+            <div><strong>Availability:</strong><br>{{ 'Available' if worker_profile.availability else 'Unavailable' }}</div>
+            <div style="grid-column: 1 / -1;"><strong>Skills:</strong><br>{{ worker_profile.skills_dec or '—' }}</div>
+        </div>
+    </div>
+    {% endif %}
+
+    {% if user_keys %}
+    <div class="card" style="margin-bottom: 1.5rem;">
+        <h3 style="margin-top: 0;">My Distributed Asymmetric Keys</h3>
+        <p class="text-muted" style="font-size: 0.85rem;">Private keys are stored cross-algorithm encrypted inside the database (never plaintext).</p>
+        <div style="display: grid; gap: 0.75rem;">
+            <div>
+                <span class="badge-rsa">User RSA Public Key</span>
+                <span class="mono" style="margin-left: 0.5rem;">{{ user_keys.rsa_fingerprint }}</span>
+                <small class="text-muted">(private key wrapped with system ECC)</small>
+            </div>
+            <div>
+                <span class="badge-ecc">User ECC Public Key</span>
+                <span class="mono" style="margin-left: 0.5rem;">{{ user_keys.ecc_fingerprint }}</span>
+                <small class="text-muted">(private key wrapped with system RSA)</small>
+            </div>
+        </div>
+    </div>
+    {% endif %}
+
+    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 1.5rem;">
+        <div class="card">
+            <h3 style="margin-top: 0;">Change Password</h3>
+            <form action="{{ url_for('change_password') }}" method="POST">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <div class="form-group">
+                    <label class="form-label">Current Password</label>
+                    <input type="password" name="current_password" class="form-control" required>
+                </div>
+                <div class="form-group">
+                    <label class="form-label">New Password</label>
+                    <input type="password" name="new_password" class="form-control" minlength="8" required>
+                </div>
+                <div class="form-group">
+                    <label class="form-label">Confirm New Password</label>
+                    <input type="password" name="confirm_password" class="form-control" minlength="8" required>
+                </div>
+                <button type="submit" class="btn btn-primary">Update Password &amp; Rotate Sessions</button>
+            </form>
+        </div>
+
+        <div class="card">
+            <h3 style="margin-top: 0;">Two-Factor Authentication (TOTP)</h3>
+            <p class="text-muted" style="font-size: 0.9rem;">
+                Status: <strong>{{ 'Enabled (RSA-encrypted secret in DB)' if profile.has_totp else 'Email/Demo OTP active (optional RFC 6238 TOTP available)' }}</strong>
+            </p>
+            <form action="{{ url_for('setup_totp') }}" method="POST" style="margin-bottom: 1.5rem;">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <button type="submit" class="btn btn-outline">{{ 'Regenerate TOTP Secret' if profile.has_totp else 'Enable RFC 6238 TOTP' }}</button>
+            </form>
+
+            <h4>Active Sessions ({{ active_sessions|length }})</h4>
+            <div style="display: flex; flex-direction: column; gap: 0.5rem; margin-bottom: 1rem;">
+                {% for s in active_sessions %}
+                <div style="display: flex; justify-content: space-between; align-items: center; padding: 0.5rem 0.75rem; background: #f8fafc; border-radius: 0.5rem; font-size: 0.8rem;">
+                    <div>
+                        <strong>#{{ s.id }}</strong> {% if s.id == current_sess_id %}<span class="badge-mac-ok">Current</span>{% endif %}<br>
+                        <span class="text-muted">Active: {{ s.last_activity }}</span>
+                    </div>
+                    {% if s.id != current_sess_id %}
+                    <form action="{{ url_for('revoke_own_session', sess_id=s.id) }}" method="POST" style="margin: 0;">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                        <button type="submit" class="btn btn-danger" style="padding: 0.25rem 0.6rem; font-size: 0.75rem;">Revoke</button>
+                    </form>
+                    {% endif %}
+                </div>
+                {% endfor %}
+            </div>
+            <form action="{{ url_for('revoke_all_own_sessions') }}" method="POST">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <button type="submit" class="btn btn-outline" style="font-size: 0.85rem;">Revoke All Other Sessions</button>
+            </form>
+        </div>
+    </div>
+</div>
+{% endblock %}

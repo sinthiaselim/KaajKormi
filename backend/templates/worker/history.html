@@ -58,8 +58,10 @@
                 </td>
                 <td style="padding: 1rem;">
                     {% if job.status == 'accepted' %}
-                    <a href="{{ url_for('confirm_payment', request_id=job.id) }}" class="btn btn-success"
-                        style="font-size: 0.875rem; padding: 0.5rem 1rem;">Received</a>
+                    <form action="{{ url_for('confirm_payment', request_id=job.id) }}" method="POST" style="display: inline;">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                        <button type="submit" class="btn btn-success" style="font-size: 0.875rem; padding: 0.5rem 1rem;">Received</button>
+                    </form>
                     {% else %}
                     -
                     {% endif %}

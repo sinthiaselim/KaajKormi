@@ -1,0 +1,86 @@
+{% extends 'base.html' %}
+
+{% block content %}
+<h2 style="margin-top: 0;">Key Management Module (KMS)</h2>
+<div class="admin-nav">
+    <a href="{{ url_for('admin_dashboard') }}" class="btn btn-outline">Overview</a>
+    <a href="{{ url_for('admin_users') }}" class="btn btn-outline">Users &amp; RBAC</a>
+    <a href="{{ url_for('admin_kms') }}" class="btn btn-primary">Key Management (KMS)</a>
+    <a href="{{ url_for('admin_integrity') }}" class="btn btn-outline">MAC Integrity</a>
+    <a href="{{ url_for('admin_db_inspector') }}" class="btn btn-outline">DB Ciphertext Inspector</a>
+    <a href="{{ url_for('admin_sessions') }}" class="btn btn-outline">Sessions</a>
+    <a href="{{ url_for('admin_audit') }}" class="btn btn-outline">Audit Logs</a>
+</div>
+
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 1.25rem; margin-bottom: 1.5rem;">
+    <div class="card">
+        <h3 style="margin-top: 0;">Rotate Keys &amp; Re-Encrypt DB</h3>
+        <p class="text-muted" style="font-size: 0.85rem;">Generates new key version(s), retires previous version(s), re-encrypts all affected records, and refreshes HMAC-SHA256 tags atomically.</p>
+        <form action="{{ url_for('admin_kms_rotate') }}" method="POST" style="display: flex; gap: 0.5rem; flex-wrap: wrap;">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <select name="algorithm" class="form-select" style="flex: 1;">
+                <option value="ALL">Rotate ALL (RSA + ECC + MAC + BLIND_IDX)</option>
+                <option value="RSA">Rotate RSA only (re-encrypts PII)</option>
+                <option value="ECC">Rotate ECC only (re-encrypts posts/messages/reviews)</option>
+                <option value="MAC">Rotate MAC key only (re-signs all rows)</option>
+                <option value="BLIND_IDX">Rotate Blind Index key</option>
+            </select>
+            <button type="submit" class="btn btn-primary">Rotate Now</button>
+        </form>
+    </div>
+
+    <div class="card">
+        <h3 style="margin-top: 0;">Generate Standby Keypair</h3>
+        <p class="text-muted" style="font-size: 0.85rem;">Creates a fresh from-scratch keypair, cross-wraps private material with the opposite asymmetric root key, and saves it with HMAC.</p>
+        <form action="{{ url_for('admin_kms_generate') }}" method="POST" style="display: flex; gap: 0.5rem;">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <select name="algorithm" class="form-select" style="flex: 1;">
+                <option value="RSA">RSA (from scratch)</option>
+                <option value="ECC">ECC-ElGamal secp256k1</option>
+                <option value="MAC">HMAC-SHA256 Key</option>
+            </select>
+            <button type="submit" class="btn btn-outline">Generate</button>
+        </form>
+    </div>
+</div>
+
+<div class="table-card">
+    <table>
+        <thead>
+            <tr>
+                <th>Key ID</th>
+                <th>Algorithm</th>
+                <th>Ver</th>
+                <th>Status</th>
+                <th>Wrapped By</th>
+                <th>Fingerprint</th>
+                <th>Created / Rotated</th>
+                <th>Action</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for k in keys %}
+            <tr>
+                <td class="mono">{{ k.key_id }}</td>
+                <td><span class="{{ 'badge-rsa' if k.algorithm == 'RSA' else 'badge-ecc' }}">{{ k.algorithm }}</span></td>
+                <td>v{{ k.version }}</td>
+                <td><span class="badge-status badge-status-{{ k.status }}">{{ k.status|upper }}</span></td>
+                <td class="mono">{{ k.wrapped_by }}</td>
+                <td class="mono">{{ k.fingerprint }}</td>
+                <td style="font-size: 0.78rem;">{{ k.created_at }}{% if k.rotated_at %}<br><span class="text-muted">Rot: {{ k.rotated_at }}</span>{% endif %}</td>
+                <td>
+                    {% if k.status == 'retired' %}
+                    <form action="{{ url_for('admin_kms_revoke', key_id=k.key_id) }}" method="POST" style="margin: 0;">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                        <button type="submit" class="btn btn-danger" style="padding: 0.25rem 0.6rem; font-size: 0.75rem;">Revoke</button>
+                    </form>
+                    {% else %}
+                    <span class="text-muted">—</span>
+                    {% endif %}
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% endblock %}

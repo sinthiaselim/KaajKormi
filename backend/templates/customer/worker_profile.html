@@ -24,6 +24,7 @@
                     <div>
                         <p><strong>Location:</strong> <br> {{ worker.address }}</p>
                         <p><strong>Phone:</strong> <br> {{ worker.phone }}</p>
+                        {% if worker.skills %}<p><strong>Skills:</strong> <br> {{ worker.skills }}</p>{% endif %}
                     </div>
                     <div>
                         <p><strong>Hourly Wage:</strong> <br> ৳{{ worker.wage }}</p>
@@ -37,6 +38,7 @@
         {% if session.get('role') == 'customer' %}
         <div style="margin-top: 2rem; display: flex; gap: 1rem;">
             <form action="{{ url_for('request_service', worker_id=worker.user_id) }}" method="POST">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                 <button type="submit" class="btn btn-primary" style="padding: 1rem 2rem; font-size: 1.1rem;">Request
                     Service</button>
             </form>
@@ -54,6 +56,7 @@
         <h3>Rate this Worker</h3>
         <p class="text-muted">You recently completed a job with {{ worker.name }}. Share your experience!</p>
         <form action="{{ url_for('submit_review', request_id=can_review.id) }}" method="POST">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
             <div class="form-group">
                 <label class="form-label">Rating</label>
                 <select name="rating" class="form-control" required style="width: auto;">

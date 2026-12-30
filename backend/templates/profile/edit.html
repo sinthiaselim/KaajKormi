@@ -1,0 +1,65 @@
+{% extends 'base.html' %}
+
+{% block content %}
+<div style="max-width: 640px; margin: 0 auto;">
+    <a href="{{ url_for('view_profile') }}" class="btn btn-outline" style="margin-bottom: 1rem;">&larr; Back to Profile</a>
+    <div class="card">
+        <h2 style="margin-top: 0;">Edit Profile</h2>
+        <p class="text-muted" style="font-size: 0.9rem;">All updated fields are automatically re-encrypted with fresh RSA padding (and ECC-ElGamal for worker skills) and re-signed with HMAC-SHA256.</p>
+
+        <form method="POST">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <div class="form-group">
+                <label class="form-label">Full Name <span class="badge-rsa">RSA</span></label>
+                <input type="text" name="name" class="form-control" value="{{ profile.name }}" required>
+            </div>
+            <div class="form-group">
+                <label class="form-label">Email Address <span class="badge-rsa">RSA</span></label>
+                <input type="email" name="email" class="form-control" value="{{ profile.email }}" required>
+            </div>
+            <div class="form-group">
+                <label class="form-label">Phone Number <span class="badge-rsa">RSA</span></label>
+                <input type="tel" name="phone" class="form-control" value="{{ profile.phone }}" required>
+            </div>
+            <div class="form-group">
+                <label class="form-label">Address <span class="badge-rsa">RSA</span></label>
+                <textarea name="address" class="form-control" rows="2">{{ profile.address }}</textarea>
+            </div>
+
+            {% if worker_profile %}
+            <hr style="border: none; border-top: 1px solid var(--border-color); margin: 1.5rem 0;">
+            <h3>Worker Details</h3>
+            <div class="form-group">
+                <label class="form-label">Job Category</label>
+                <select name="job_category" class="form-select">
+                    {% for cat in ['electrician', 'plumber', 'house_help', 'cleaner', 'driver', 'painter', 'ac_repair', 'gardener'] %}
+                    <option value="{{ cat }}" {% if worker_profile.job_category == cat %}selected{% endif %}>{{ cat|replace('_', ' ')|title }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="form-group">
+                <label class="form-label">Hourly Wage (BDT)</label>
+                <input type="number" step="0.01" min="0" name="wage" class="form-control" value="{{ worker_profile.wage }}" required>
+            </div>
+            <div class="form-group">
+                <label class="form-label">Years of Experience</label>
+                <input type="number" min="0" name="experience" class="form-control" value="{{ worker_profile.experience }}">
+            </div>
+            <div class="form-group">
+                <label class="form-label">Skills &amp; Bio <span class="badge-ecc">ECC-ElGamal</span></label>
+                <textarea name="skills" class="form-control" rows="3">{{ worker_profile.skills_dec }}</textarea>
+            </div>
+            <div class="form-group">
+                <label class="form-label">Availability</label>
+                <select name="availability" class="form-select">
+                    <option value="1" {% if worker_profile.availability %}selected{% endif %}>Available</option>
+                    <option value="0" {% if not worker_profile.availability %}selected{% endif %}>Unavailable</option>
+                </select>
+            </div>
+            {% endif %}
+
+            <button type="submit" class="btn btn-primary" style="width: 100%;">Save &amp; Re-Encrypt Profile</button>
+        </form>
+    </div>
+</div>
+{% endblock %}
