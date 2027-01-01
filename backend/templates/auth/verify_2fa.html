@@ -13,6 +13,11 @@
         <span style="font-size: 1.5rem; letter-spacing: 0.25rem; font-weight: 700;">{{ demo_otp }}</span>
         <small>Stored salted &amp; hashed + RSA-encrypted in the database (expires in 5 min).</small>
     </div>
+    {% else %}
+    <div class="alert alert-info" style="flex-direction: column; align-items: flex-start; gap: 0.25rem;">
+        <strong>Check the server console / terminal for your 6-digit verification code.</strong>
+        <small>For security, the OTP is not shown on this page (expires in 5 min).</small>
+    </div>
     {% endif %}
 
     <form method="POST">
