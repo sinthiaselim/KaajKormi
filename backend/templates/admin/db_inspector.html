@@ -27,7 +27,7 @@
                 <td class="mono" style="max-width: 240px;">{{ u.name_enc }}</td>
                 <td><strong>{{ u.name_dec }}</strong><br><small class="text-muted">{{ u.email_dec }}</small></td>
                 <td class="mono" style="max-width: 200px;">{{ u.password_hash }}</td>
-                <td class="mono">{{ u.mac_tag }}</td>
+                <td class="mono">{{ u.integrity_tag }}</td>
             </tr>
             {% endfor %}
         </tbody>
@@ -47,7 +47,7 @@
                 <td class="mono">{{ p.key_id }}</td>
                 <td class="mono" style="max-width: 280px;">{{ p.title_enc }}</td>
                 <td><strong>{{ p.title_dec }}</strong></td>
-                <td class="mono">{{ p.mac_tag }}</td>
+                <td class="mono">{{ p.integrity_tag }}</td>
             </tr>
             {% endfor %}
         </tbody>
@@ -66,9 +66,9 @@
                 <td class="mono">{{ k.key_id }}</td>
                 <td>{{ k.algorithm }} v{{ k.version }}</td>
                 <td>{{ k.status }}</td>
-                <td class="mono">{{ k.wrapped_by }}</td>
+                <td class="mono">{{ k.encrypted_by_algorithm }}</td>
                 <td class="mono" style="max-width: 260px;">{{ k.priv_enc }}</td>
-                <td class="mono">{{ k.mac_tag }}</td>
+                <td class="mono">{{ k.integrity_tag }}</td>
             </tr>
             {% endfor %}
         </tbody>

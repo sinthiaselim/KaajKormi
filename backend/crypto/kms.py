@@ -137,7 +137,7 @@ def _unwrap_private_material(wrapped_by: str, encrypted_blob: str) -> str:
     raise ValueError(f"Unknown key wrapper: {wrapped_by}")
 
 
-def _key_row_mac(key_id, algorithm, version, status, wrapped_by, public_key_json, encrypted_private_key, fingerprint) -> str:
+def _key_row_mac(key_id, algorithm, version, status, encrypted_by_algorithm, public_key, encrypted_private_key, key_fingerprint) -> str:
     return compute_record_mac(
         _root_mac_key(),
         "encryption_keys",
@@ -145,10 +145,10 @@ def _key_row_mac(key_id, algorithm, version, status, wrapped_by, public_key_json
         algorithm,
         str(version),
         status,
-        wrapped_by,
-        public_key_json,
+        encrypted_by_algorithm,
+        public_key,
         encrypted_private_key,
-        fingerprint,
+        key_fingerprint,
     )
 
 
@@ -189,17 +189,17 @@ def generate_and_store_key(conn, algorithm: str, actor_id=None, status: str = "a
 
     wrapped_by, encrypted_private = _wrap_private_material(algorithm, private_json)
     created_at = _utc_now_str()
-    mac_tag = _key_row_mac(key_id, algorithm, version, status, wrapped_by, public_json, encrypted_private, fingerprint)
+    integrity_tag = _key_row_mac(key_id, algorithm, version, status, wrapped_by, public_json, encrypted_private, fingerprint)
 
     cursor = conn.cursor()
     cursor.execute(
         """
         INSERT INTO encryption_keys
-            (key_id, algorithm, version, status, wrapped_by, public_key_json,
-             encrypted_private_key, fingerprint, created_by, created_at, mac_tag)
+            (key_id, algorithm, version, status, encrypted_by_algorithm, public_key,
+             encrypted_private_key, key_fingerprint, created_by, created_at, integrity_tag)
         VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
         """,
-        (key_id, algorithm, version, status, wrapped_by, public_json, encrypted_private, fingerprint, actor_id, created_at, mac_tag),
+        (key_id, algorithm, version, status, wrapped_by, public_json, encrypted_private, fingerprint, actor_id, created_at, integrity_tag),
     )
     cursor.close()
 
@@ -243,24 +243,24 @@ def _load_key_row(conn, row: dict) -> dict:
         row["algorithm"],
         row["version"],
         row["status"],
-        row["wrapped_by"],
-        row["public_key_json"],
+        row["encrypted_by_algorithm"],
+        row["public_key"],
         row["encrypted_private_key"],
-        row["fingerprint"],
+        row["key_fingerprint"],
     )
-    if not constant_time_equals(expected_mac, row["mac_tag"]):
+    if not constant_time_equals(expected_mac, row["integrity_tag"]):
         raise RuntimeError(f"Key integrity check failed (HMAC mismatch) for key_id={row['key_id']}")
 
-    private_json = _unwrap_private_material(row["wrapped_by"], row["encrypted_private_key"])
+    private_json = _unwrap_private_material(row["encrypted_by_algorithm"], row["encrypted_private_key"])
     return {
         "key_id": row["key_id"],
         "algorithm": row["algorithm"],
         "version": row["version"],
         "status": row["status"],
-        "wrapped_by": row["wrapped_by"],
-        "public": json.loads(row["public_key_json"]),
+        "wrapped_by": row["encrypted_by_algorithm"],
+        "public": json.loads(row["public_key"]),
         "private": json.loads(private_json),
-        "fingerprint": row["fingerprint"],
+        "fingerprint": row["key_fingerprint"],
     }
 
 
@@ -426,13 +426,13 @@ def mac_for_user(conn, row: dict) -> str:
         row["id"],
         row["name"],
         row["email"],
-        row["email_blind_index"],
+        row["email_lookup_hash"],
         row["password"],
         row["role"],
         row.get("phone"),
         row.get("address"),
         row.get("loyalty_points", 0),
-        row.get("totp_secret_enc"),
+        row.get("encrypted_totp_secret"),
         int(bool(row.get("is_active", 1))),
     )
 
@@ -519,8 +519,8 @@ def mac_for_session(conn, row: dict) -> str:
         row["user_id"],
         row["role"],
         row["csrf_token"],
-        row["ip_hash"],
-        row["ua_hash"],
+        row["ip_address_hash"],
+        row["browser_hash"],
         str(row["expires_at"]),
         int(bool(row.get("is_revoked", 0))),
     )
@@ -531,11 +531,11 @@ def mac_for_user_keys(conn, row: dict) -> str:
         conn,
         "user_keys",
         row["user_id"],
-        row["rsa_public_key_json"],
-        row["rsa_private_key_enc"],
+        row["rsa_public_key"],
+        row["encrypted_rsa_private_key"],
         row["rsa_fingerprint"],
-        row["ecc_public_key_json"],
-        row["ecc_private_key_enc"],
+        row["ecc_public_key"],
+        row["encrypted_ecc_private_key"],
         row["ecc_fingerprint"],
     )
 
@@ -548,7 +548,7 @@ def mac_for_challenge(conn, row: dict) -> str:
         row["user_id"],
         row["otp_salt"],
         row["otp_hash"],
-        row["otp_encrypted"],
+        row["encrypted_otp"],
         str(row["expires_at"]),
         int(bool(row.get("used", 0))),
     )
@@ -562,9 +562,9 @@ def mac_for_audit(conn, row: dict) -> str:
         row.get("actor_id"),
         row["event_type"],
         row.get("target") or "",
-        row.get("details_enc") or "",
-        row.get("ip_hash") or "",
-        row.get("prev_mac") or "GENESIS",
+        row.get("encrypted_details") or "",
+        row.get("ip_address_hash") or "",
+        row.get("previous_integrity_tag") or "GENESIS",
     )
 
 
@@ -588,14 +588,14 @@ def provision_user_keys(conn, user_id: int) -> dict:
 
     row_data = {
         "user_id": user_id,
-        "rsa_public_key_json": rsa_pub_json,
-        "rsa_private_key_enc": rsa_priv_enc,
+        "rsa_public_key": rsa_pub_json,
+        "encrypted_rsa_private_key": rsa_priv_enc,
         "rsa_fingerprint": rsa_fp,
-        "ecc_public_key_json": ecc_pub_json,
-        "ecc_private_key_enc": ecc_priv_enc,
+        "ecc_public_key": ecc_pub_json,
+        "encrypted_ecc_private_key": ecc_priv_enc,
         "ecc_fingerprint": ecc_fp,
     }
-    mac_tag = mac_for_user_keys(conn, row_data)
+    integrity_tag = mac_for_user_keys(conn, row_data)
     now = _utc_now_str()
 
     cursor = conn.cursor()
@@ -605,22 +605,22 @@ def provision_user_keys(conn, user_id: int) -> dict:
         cursor.execute(
             """
             UPDATE user_keys
-            SET rsa_public_key_json=%s, rsa_private_key_enc=%s, rsa_fingerprint=%s,
-                ecc_public_key_json=%s, ecc_private_key_enc=%s, ecc_fingerprint=%s,
-                updated_at=%s, mac_tag=%s
+            SET rsa_public_key=%s, encrypted_rsa_private_key=%s, rsa_fingerprint=%s,
+                ecc_public_key=%s, encrypted_ecc_private_key=%s, ecc_fingerprint=%s,
+                updated_at=%s, integrity_tag=%s
             WHERE user_id=%s
             """,
-            (rsa_pub_json, rsa_priv_enc, rsa_fp, ecc_pub_json, ecc_priv_enc, ecc_fp, now, mac_tag, user_id),
+            (rsa_pub_json, rsa_priv_enc, rsa_fp, ecc_pub_json, ecc_priv_enc, ecc_fp, now, integrity_tag, user_id),
         )
     else:
         cursor.execute(
             """
             INSERT INTO user_keys
-                (user_id, rsa_public_key_json, rsa_private_key_enc, rsa_fingerprint,
-                 ecc_public_key_json, ecc_private_key_enc, ecc_fingerprint, created_at, updated_at, mac_tag)
+                (user_id, rsa_public_key, encrypted_rsa_private_key, rsa_fingerprint,
+                 ecc_public_key, encrypted_ecc_private_key, ecc_fingerprint, created_at, updated_at, integrity_tag)
             VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             """,
-            (user_id, rsa_pub_json, rsa_priv_enc, rsa_fp, ecc_pub_json, ecc_priv_enc, ecc_fp, now, now, mac_tag),
+            (user_id, rsa_pub_json, rsa_priv_enc, rsa_fp, ecc_pub_json, ecc_priv_enc, ecc_fp, now, now, integrity_tag),
         )
     cursor.close()
     return row_data
@@ -631,9 +631,9 @@ def provision_user_keys(conn, user_id: int) -> dict:
 def log_audit_event(conn, actor_id, event_type: str, target: str = "", details: str = "", ip_address: str = ""):
     """Insert an ECC-encrypted, HMAC-chained security audit event."""
     cursor = conn.cursor(dictionary=True)
-    cursor.execute("SELECT mac_tag FROM audit_logs ORDER BY id DESC LIMIT 1")
+    cursor.execute("SELECT integrity_tag FROM audit_logs ORDER BY id DESC LIMIT 1")
     prev = cursor.fetchone()
-    prev_mac = prev["mac_tag"] if prev and prev.get("mac_tag") else "GENESIS"
+    prev_mac = prev["integrity_tag"] if prev and prev.get("integrity_tag") else "GENESIS"
 
     details_enc = encrypt_content(conn, details or "")
     ip_hash = compute_mac(conn, "ip", ip_address or "unknown") if ip_address else ""
@@ -641,7 +641,7 @@ def log_audit_event(conn, actor_id, event_type: str, target: str = "", details: 
 
     cursor.execute(
         """
-        INSERT INTO audit_logs (actor_id, event_type, target, details_enc, ip_hash, prev_mac, created_at, mac_tag)
+        INSERT INTO audit_logs (actor_id, event_type, target, encrypted_details, ip_address_hash, previous_integrity_tag, created_at, integrity_tag)
         VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
         """,
         (actor_id, event_type, target[:128], details_enc, ip_hash, prev_mac, now, "PENDING"),
@@ -652,12 +652,12 @@ def log_audit_event(conn, actor_id, event_type: str, target: str = "", details: 
         "actor_id": actor_id,
         "event_type": event_type,
         "target": target[:128],
-        "details_enc": details_enc,
-        "ip_hash": ip_hash,
-        "prev_mac": prev_mac,
+        "encrypted_details": details_enc,
+        "ip_address_hash": ip_hash,
+        "previous_integrity_tag": prev_mac,
     }
-    mac_tag = mac_for_audit(conn, row_data)
-    cursor.execute("UPDATE audit_logs SET mac_tag = %s WHERE id = %s", (mac_tag, log_id))
+    integrity_tag = mac_for_audit(conn, row_data)
+    cursor.execute("UPDATE audit_logs SET integrity_tag = %s WHERE id = %s", (integrity_tag, log_id))
     cursor.close()
     return log_id
 
@@ -712,7 +712,7 @@ def rotate_keys(conn, algorithm: str = "ALL", actor_id=None) -> dict:
                 item["_email"] = safe_decrypt_pii(conn, r["email"], fallback=None)
                 item["_phone"] = safe_decrypt_pii(conn, r["phone"], fallback=None) if r.get("phone") is not None else None
                 item["_address"] = safe_decrypt_pii(conn, r["address"], fallback=None) if r.get("address") is not None else None
-                item["_totp"] = safe_decrypt_pii(conn, r["totp_secret_enc"], fallback=None) if r.get("totp_secret_enc") is not None else None
+                item["_totp"] = safe_decrypt_pii(conn, r["encrypted_totp_secret"], fallback=None) if r.get("encrypted_totp_secret") is not None else None
             reenc_users.append(item)
 
     if any(a in targets for a in ("RSA", "ECC", "MAC")):
@@ -720,9 +720,9 @@ def rotate_keys(conn, algorithm: str = "ALL", actor_id=None) -> dict:
         for r in cursor.fetchall():
             item = dict(r)
             if "ECC" in targets:
-                item["_rsa_priv"] = safe_decrypt_content(conn, r["rsa_private_key_enc"], fallback=None)
+                item["_rsa_priv"] = safe_decrypt_content(conn, r["encrypted_rsa_private_key"], fallback=None)
             if "RSA" in targets:
-                item["_ecc_priv"] = safe_decrypt_pii(conn, r["ecc_private_key_enc"], fallback=None)
+                item["_ecc_priv"] = safe_decrypt_pii(conn, r["encrypted_ecc_private_key"], fallback=None)
             reenc_user_keys.append(item)
 
     if any(a in targets for a in ("ECC", "MAC")):
@@ -767,16 +767,16 @@ def rotate_keys(conn, algorithm: str = "ALL", actor_id=None) -> dict:
         cursor.execute("SELECT * FROM audit_logs ORDER BY id ASC")
         for r in cursor.fetchall():
             item = dict(r)
-            if "ECC" in targets and r.get("details_enc") is not None:
-                item["_details"] = safe_decrypt_content(conn, r["details_enc"], fallback=None)
+            if "ECC" in targets and r.get("encrypted_details") is not None:
+                item["_details"] = safe_decrypt_content(conn, r["encrypted_details"], fallback=None)
             reenc_audits.append(item)
 
     if any(a in targets for a in ("RSA", "MAC")):
         cursor.execute("SELECT * FROM two_factor_challenges")
         for r in cursor.fetchall():
             item = dict(r)
-            if "RSA" in targets and r.get("otp_encrypted") is not None:
-                item["_otp"] = safe_decrypt_pii(conn, r["otp_encrypted"], fallback=None)
+            if "RSA" in targets and r.get("encrypted_otp") is not None:
+                item["_otp"] = safe_decrypt_pii(conn, r["encrypted_otp"], fallback=None)
             reenc_challenges.append(item)
 
     if "MAC" in targets:
@@ -790,10 +790,10 @@ def rotate_keys(conn, algorithm: str = "ALL", actor_id=None) -> dict:
         for old in old_active[alg]:
             new_mac = _key_row_mac(
                 old["key_id"], old["algorithm"], old["version"], "retired",
-                old["wrapped_by"], old["public_key_json"], old["encrypted_private_key"], old["fingerprint"],
+                old["encrypted_by_algorithm"], old["public_key"], old["encrypted_private_key"], old["key_fingerprint"],
             )
             cursor.execute(
-                "UPDATE encryption_keys SET status = 'retired', rotated_at = %s, mac_tag = %s WHERE id = %s",
+                "UPDATE encryption_keys SET status = 'retired', rotated_at = %s, integrity_tag = %s WHERE id = %s",
                 (now, new_mac, old["id"]),
             )
         new_k = generate_and_store_key(conn, alg, actor_id=actor_id, status="active")
@@ -812,31 +812,31 @@ def rotate_keys(conn, algorithm: str = "ALL", actor_id=None) -> dict:
                 if u.get("_address") is not None:
                     u["address"] = encrypt_pii(conn, u["_address"])
                 if u.get("_totp") is not None:
-                    u["totp_secret_enc"] = encrypt_pii(conn, u["_totp"])
+                    u["encrypted_totp_secret"] = encrypt_pii(conn, u["_totp"])
             if "BLIND_IDX" in targets and u.get("_email") is not None:
-                u["email_blind_index"] = compute_blind_index(conn, u["_email"], "email")
-            u["mac_tag"] = mac_for_user(conn, u)
+                u["email_lookup_hash"] = compute_blind_index(conn, u["_email"], "email")
+            u["integrity_tag"] = mac_for_user(conn, u)
             cursor.execute(
                 """
                 UPDATE users
-                SET name=%s, email=%s, email_blind_index=%s, phone=%s, address=%s,
-                    totp_secret_enc=%s, updated_at=%s, mac_tag=%s
+                SET name=%s, email=%s, email_lookup_hash=%s, phone=%s, address=%s,
+                    encrypted_totp_secret=%s, updated_at=%s, integrity_tag=%s
                 WHERE id=%s
                 """,
-                (u["name"], u["email"], u["email_blind_index"], u["phone"], u["address"], u["totp_secret_enc"], now, u["mac_tag"], u["id"]),
+                (u["name"], u["email"], u["email_lookup_hash"], u["phone"], u["address"], u["encrypted_totp_secret"], now, u["integrity_tag"], u["id"]),
             )
         report["reencrypted_counts"]["users"] = len(reenc_users)
 
     if reenc_user_keys:
         for uk in reenc_user_keys:
             if "ECC" in targets and uk.get("_rsa_priv") is not None:
-                uk["rsa_private_key_enc"] = encrypt_content(conn, uk["_rsa_priv"])
+                uk["encrypted_rsa_private_key"] = encrypt_content(conn, uk["_rsa_priv"])
             if "RSA" in targets and uk.get("_ecc_priv") is not None:
-                uk["ecc_private_key_enc"] = encrypt_pii(conn, uk["_ecc_priv"])
-            uk["mac_tag"] = mac_for_user_keys(conn, uk)
+                uk["encrypted_ecc_private_key"] = encrypt_pii(conn, uk["_ecc_priv"])
+            uk["integrity_tag"] = mac_for_user_keys(conn, uk)
             cursor.execute(
-                "UPDATE user_keys SET rsa_private_key_enc=%s, ecc_private_key_enc=%s, updated_at=%s, mac_tag=%s WHERE id=%s",
-                (uk["rsa_private_key_enc"], uk["ecc_private_key_enc"], now, uk["mac_tag"], uk["id"]),
+                "UPDATE user_keys SET encrypted_rsa_private_key=%s, encrypted_ecc_private_key=%s, updated_at=%s, integrity_tag=%s WHERE id=%s",
+                (uk["encrypted_rsa_private_key"], uk["encrypted_ecc_private_key"], now, uk["integrity_tag"], uk["id"]),
             )
         report["reencrypted_counts"]["user_keys"] = len(reenc_user_keys)
 
@@ -844,8 +844,8 @@ def rotate_keys(conn, algorithm: str = "ALL", actor_id=None) -> dict:
         for w in reenc_workers:
             if "ECC" in targets and w.get("_skills") is not None:
                 w["skills"] = encrypt_content(conn, w["_skills"])
-            w["mac_tag"] = mac_for_worker(conn, w)
-            cursor.execute("UPDATE workers SET skills=%s, mac_tag=%s WHERE user_id=%s", (w["skills"], w["mac_tag"], w["user_id"]))
+            w["integrity_tag"] = mac_for_worker(conn, w)
+            cursor.execute("UPDATE workers SET skills=%s, integrity_tag=%s WHERE user_id=%s", (w["skills"], w["integrity_tag"], w["user_id"]))
         report["reencrypted_counts"]["workers"] = len(reenc_workers)
 
     if reenc_posts:
@@ -857,10 +857,10 @@ def rotate_keys(conn, algorithm: str = "ALL", actor_id=None) -> dict:
                 if p.get("_content") is not None:
                     p["content"] = encrypt_content(conn, p["_content"])
                 p["key_id"] = active_ecc_id
-            p["mac_tag"] = mac_for_post(conn, p)
+            p["integrity_tag"] = mac_for_post(conn, p)
             cursor.execute(
-                "UPDATE posts SET title=%s, content=%s, key_id=%s, mac_tag=%s WHERE id=%s",
-                (p["title"], p["content"], p["key_id"], p["mac_tag"], p["id"]),
+                "UPDATE posts SET title=%s, content=%s, key_id=%s, integrity_tag=%s WHERE id=%s",
+                (p["title"], p["content"], p["key_id"], p["integrity_tag"], p["id"]),
             )
         report["reencrypted_counts"]["posts"] = len(reenc_posts)
 
@@ -868,16 +868,16 @@ def rotate_keys(conn, algorithm: str = "ALL", actor_id=None) -> dict:
         for m in reenc_messages:
             if "ECC" in targets and m.get("_message") is not None:
                 m["message"] = encrypt_content(conn, m["_message"])
-            m["mac_tag"] = mac_for_message(conn, m)
-            cursor.execute("UPDATE messages SET message=%s, mac_tag=%s WHERE id=%s", (m["message"], m["mac_tag"], m["id"]))
+            m["integrity_tag"] = mac_for_message(conn, m)
+            cursor.execute("UPDATE messages SET message=%s, integrity_tag=%s WHERE id=%s", (m["message"], m["integrity_tag"], m["id"]))
         report["reencrypted_counts"]["messages"] = len(reenc_messages)
 
     if reenc_reviews:
         for rv in reenc_reviews:
             if "ECC" in targets and rv.get("_comment") is not None:
                 rv["comment"] = encrypt_content(conn, rv["_comment"])
-            rv["mac_tag"] = mac_for_review(conn, rv)
-            cursor.execute("UPDATE reviews SET comment=%s, mac_tag=%s WHERE id=%s", (rv["comment"], rv["mac_tag"], rv["id"]))
+            rv["integrity_tag"] = mac_for_review(conn, rv)
+            cursor.execute("UPDATE reviews SET comment=%s, integrity_tag=%s WHERE id=%s", (rv["comment"], rv["integrity_tag"], rv["id"]))
         report["reencrypted_counts"]["reviews"] = len(reenc_reviews)
 
     if reenc_payments:
@@ -889,47 +889,47 @@ def rotate_keys(conn, algorithm: str = "ALL", actor_id=None) -> dict:
                     py["sender_number"] = encrypt_content(conn, py["_sender_number"])
                 if py.get("_transaction_id") is not None:
                     py["transaction_id"] = encrypt_content(conn, py["_transaction_id"])
-            py["mac_tag"] = mac_for_payment(conn, py)
+            py["integrity_tag"] = mac_for_payment(conn, py)
             cursor.execute(
-                "UPDATE payments SET sender_name=%s, sender_number=%s, transaction_id=%s, mac_tag=%s WHERE id=%s",
-                (py["sender_name"], py["sender_number"], py["transaction_id"], py["mac_tag"], py["id"]),
+                "UPDATE payments SET sender_name=%s, sender_number=%s, transaction_id=%s, integrity_tag=%s WHERE id=%s",
+                (py["sender_name"], py["sender_number"], py["transaction_id"], py["integrity_tag"], py["id"]),
             )
         report["reencrypted_counts"]["payments"] = len(reenc_payments)
 
     if reenc_challenges:
         for ch in reenc_challenges:
             if "RSA" in targets and ch.get("_otp") is not None:
-                ch["otp_encrypted"] = encrypt_pii(conn, ch["_otp"])
-            ch["mac_tag"] = mac_for_challenge(conn, ch)
+                ch["encrypted_otp"] = encrypt_pii(conn, ch["_otp"])
+            ch["integrity_tag"] = mac_for_challenge(conn, ch)
             cursor.execute(
-                "UPDATE two_factor_challenges SET otp_encrypted=%s, mac_tag=%s WHERE id=%s",
-                (ch["otp_encrypted"], ch["mac_tag"], ch["id"]),
+                "UPDATE two_factor_challenges SET encrypted_otp=%s, integrity_tag=%s WHERE id=%s",
+                (ch["encrypted_otp"], ch["integrity_tag"], ch["id"]),
             )
         report["reencrypted_counts"]["two_factor_challenges"] = len(reenc_challenges)
 
     if reenc_requests:
         for rq in reenc_requests:
-            rq["mac_tag"] = mac_for_request(conn, rq)
-            cursor.execute("UPDATE requests SET mac_tag=%s WHERE id=%s", (rq["mac_tag"], rq["id"]))
+            rq["integrity_tag"] = mac_for_request(conn, rq)
+            cursor.execute("UPDATE requests SET integrity_tag=%s WHERE id=%s", (rq["integrity_tag"], rq["id"]))
         report["reencrypted_counts"]["requests"] = len(reenc_requests)
 
     if reenc_sessions:
         for s in reenc_sessions:
-            s["mac_tag"] = mac_for_session(conn, s)
-            cursor.execute("UPDATE sessions SET mac_tag=%s WHERE id=%s", (s["mac_tag"], s["id"]))
+            s["integrity_tag"] = mac_for_session(conn, s)
+            cursor.execute("UPDATE sessions SET integrity_tag=%s WHERE id=%s", (s["integrity_tag"], s["id"]))
         report["reencrypted_counts"]["sessions"] = len(reenc_sessions)
 
     if reenc_audits:
         prev_mac = "GENESIS"
         for a in reenc_audits:
             if "ECC" in targets and a.get("_details") is not None:
-                a["details_enc"] = encrypt_content(conn, a["_details"])
-            a["prev_mac"] = prev_mac
-            a["mac_tag"] = mac_for_audit(conn, a)
-            prev_mac = a["mac_tag"]
+                a["encrypted_details"] = encrypt_content(conn, a["_details"])
+            a["previous_integrity_tag"] = prev_mac
+            a["integrity_tag"] = mac_for_audit(conn, a)
+            prev_mac = a["integrity_tag"]
             cursor.execute(
-                "UPDATE audit_logs SET details_enc=%s, prev_mac=%s, mac_tag=%s WHERE id=%s",
-                (a["details_enc"], a["prev_mac"], a["mac_tag"], a["id"]),
+                "UPDATE audit_logs SET encrypted_details=%s, previous_integrity_tag=%s, integrity_tag=%s WHERE id=%s",
+                (a["encrypted_details"], a["previous_integrity_tag"], a["integrity_tag"], a["id"]),
             )
         report["reencrypted_counts"]["audit_logs"] = len(reenc_audits)
 
@@ -956,10 +956,10 @@ def revoke_key(conn, key_id: str, actor_id=None) -> tuple:
 
     new_mac = _key_row_mac(
         row["key_id"], row["algorithm"], row["version"], "revoked",
-        row["wrapped_by"], row["public_key_json"], row["encrypted_private_key"], row["fingerprint"],
+        row["encrypted_by_algorithm"], row["public_key"], row["encrypted_private_key"], row["key_fingerprint"],
     )
     cursor.execute(
-        "UPDATE encryption_keys SET status = 'revoked', mac_tag = %s WHERE key_id = %s",
+        "UPDATE encryption_keys SET status = 'revoked', integrity_tag = %s WHERE key_id = %s",
         (new_mac, key_id),
     )
     cursor.close()
@@ -980,7 +980,7 @@ def verify_all_integrity(conn) -> dict:
     checks = [
         ("encryption_keys", "SELECT * FROM encryption_keys", "id", lambda r: _key_row_mac(
             r["key_id"], r["algorithm"], r["version"], r["status"],
-            r["wrapped_by"], r["public_key_json"], r["encrypted_private_key"], r["fingerprint"],
+            r["encrypted_by_algorithm"], r["public_key"], r["encrypted_private_key"], r["key_fingerprint"],
         )),
         ("users", "SELECT * FROM users", "id", lambda r: mac_for_user(conn, r)),
         ("user_keys", "SELECT * FROM user_keys", "id", lambda r: mac_for_user_keys(conn, r)),
@@ -1002,7 +1002,7 @@ def verify_all_integrity(conn) -> dict:
         tampered_ids = []
         for r in rows:
             expected = mac_fn(r)
-            if not constant_time_equals(expected, r.get("mac_tag") or ""):
+            if not constant_time_equals(expected, r.get("integrity_tag") or ""):
                 tampered_ids.append(r[pk])
         results[table] = {
             "total": len(rows),
@@ -1018,11 +1018,11 @@ def verify_all_integrity(conn) -> dict:
     expected_prev = "GENESIS"
     audit_tampered = []
     for r in audit_rows:
-        chain_ok = constant_time_equals(expected_prev, r.get("prev_mac") or "")
-        mac_ok = constant_time_equals(mac_for_audit(conn, r), r.get("mac_tag") or "")
+        chain_ok = constant_time_equals(expected_prev, r.get("previous_integrity_tag") or "")
+        mac_ok = constant_time_equals(mac_for_audit(conn, r), r.get("integrity_tag") or "")
         if not (chain_ok and mac_ok):
             audit_tampered.append(r["id"])
-        expected_prev = r.get("mac_tag") or ""
+        expected_prev = r.get("integrity_tag") or ""
     results["audit_logs"] = {
         "total": len(audit_rows),
         "verified": len(audit_rows) - len(audit_tampered),

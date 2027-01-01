@@ -38,45 +38,45 @@ CREATE TABLE IF NOT EXISTS encryption_keys (
     algorithm TEXT NOT NULL,
     version INTEGER NOT NULL,
     status TEXT NOT NULL DEFAULT 'active',
-    wrapped_by TEXT NOT NULL,
-    public_key_json TEXT NOT NULL,
+    encrypted_by_algorithm TEXT NOT NULL,
+    public_key TEXT NOT NULL,
     encrypted_private_key TEXT NOT NULL,
-    fingerprint TEXT NOT NULL,
+    key_fingerprint TEXT NOT NULL,
     created_by INTEGER NULL,
     created_at TEXT NOT NULL,
     rotated_at TEXT NULL,
-    mac_tag TEXT NOT NULL
+    integrity_tag TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS users (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
     email TEXT NOT NULL,
-    email_blind_index TEXT NOT NULL UNIQUE,
+    email_lookup_hash TEXT NOT NULL UNIQUE,
     password TEXT NOT NULL,
     role TEXT NOT NULL CHECK(role IN ('customer', 'worker', 'admin')),
     phone TEXT,
     address TEXT,
     loyalty_points INTEGER DEFAULT 0,
-    totp_secret_enc TEXT NULL,
+    encrypted_totp_secret TEXT NULL,
     is_active INTEGER DEFAULT 1,
     created_at TEXT DEFAULT CURRENT_TIMESTAMP,
     updated_at TEXT NULL,
-    mac_tag TEXT NOT NULL
+    integrity_tag TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS user_keys (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL UNIQUE,
-    rsa_public_key_json TEXT NOT NULL,
-    rsa_private_key_enc TEXT NOT NULL,
+    rsa_public_key TEXT NOT NULL,
+    encrypted_rsa_private_key TEXT NOT NULL,
     rsa_fingerprint TEXT NOT NULL,
-    ecc_public_key_json TEXT NOT NULL,
-    ecc_private_key_enc TEXT NOT NULL,
+    ecc_public_key TEXT NOT NULL,
+    encrypted_ecc_private_key TEXT NOT NULL,
     ecc_fingerprint TEXT NOT NULL,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
-    mac_tag TEXT NOT NULL,
+    integrity_tag TEXT NOT NULL,
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );
 
@@ -88,7 +88,7 @@ CREATE TABLE IF NOT EXISTS workers (
     skills TEXT,
     availability INTEGER DEFAULT 1,
     rating_avg REAL DEFAULT 0.00,
-    mac_tag TEXT NOT NULL,
+    integrity_tag TEXT NOT NULL,
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );
 
@@ -101,7 +101,7 @@ CREATE TABLE IF NOT EXISTS posts (
     key_id TEXT NOT NULL,
     created_at TEXT DEFAULT CURRENT_TIMESTAMP,
     updated_at TEXT NULL,
-    mac_tag TEXT NOT NULL,
+    integrity_tag TEXT NOT NULL,
     FOREIGN KEY (author_id) REFERENCES users(id) ON DELETE CASCADE
 );
 
@@ -112,7 +112,7 @@ CREATE TABLE IF NOT EXISTS requests (
     status TEXT DEFAULT 'pending',
     request_date TEXT DEFAULT CURRENT_TIMESTAMP,
     scheduled_date TEXT NULL,
-    mac_tag TEXT NOT NULL,
+    integrity_tag TEXT NOT NULL,
     FOREIGN KEY (customer_id) REFERENCES users(id),
     FOREIGN KEY (worker_id) REFERENCES workers(user_id)
 );
@@ -127,7 +127,7 @@ CREATE TABLE IF NOT EXISTS payments (
     sender_number TEXT,
     transaction_id TEXT,
     payment_date TEXT DEFAULT CURRENT_TIMESTAMP,
-    mac_tag TEXT NOT NULL,
+    integrity_tag TEXT NOT NULL,
     FOREIGN KEY (request_id) REFERENCES requests(id)
 );
 
@@ -137,7 +137,7 @@ CREATE TABLE IF NOT EXISTS reviews (
     rating INTEGER NOT NULL CHECK(rating >= 1 AND rating <= 5),
     comment TEXT,
     created_at TEXT DEFAULT CURRENT_TIMESTAMP,
-    mac_tag TEXT NOT NULL,
+    integrity_tag TEXT NOT NULL,
     FOREIGN KEY (request_id) REFERENCES requests(id)
 );
 
@@ -147,7 +147,7 @@ CREATE TABLE IF NOT EXISTS messages (
     receiver_id INTEGER NOT NULL,
     message TEXT,
     timestamp TEXT DEFAULT CURRENT_TIMESTAMP,
-    mac_tag TEXT NOT NULL,
+    integrity_tag TEXT NOT NULL,
     FOREIGN KEY (sender_id) REFERENCES users(id),
     FOREIGN KEY (receiver_id) REFERENCES users(id)
 );
@@ -158,14 +158,14 @@ CREATE TABLE IF NOT EXISTS two_factor_challenges (
     user_id INTEGER NOT NULL,
     otp_salt TEXT NOT NULL,
     otp_hash TEXT NOT NULL,
-    otp_encrypted TEXT NOT NULL,
+    encrypted_otp TEXT NOT NULL,
     attempts INTEGER DEFAULT 0,
     expires_at TEXT NOT NULL,
     used INTEGER DEFAULT 0,
-    ip_hash TEXT,
-    ua_hash TEXT,
+    ip_address_hash TEXT,
+    browser_hash TEXT,
     created_at TEXT NOT NULL,
-    mac_tag TEXT NOT NULL,
+    integrity_tag TEXT NOT NULL,
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );
 
@@ -175,13 +175,13 @@ CREATE TABLE IF NOT EXISTS sessions (
     user_id INTEGER NOT NULL,
     role TEXT NOT NULL,
     csrf_token TEXT NOT NULL,
-    ip_hash TEXT NOT NULL,
-    ua_hash TEXT NOT NULL,
+    ip_address_hash TEXT NOT NULL,
+    browser_hash TEXT NOT NULL,
     created_at TEXT NOT NULL,
     last_activity TEXT NOT NULL,
     expires_at TEXT NOT NULL,
     is_revoked INTEGER DEFAULT 0,
-    mac_tag TEXT NOT NULL,
+    integrity_tag TEXT NOT NULL,
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );
 
@@ -190,11 +190,11 @@ CREATE TABLE IF NOT EXISTS audit_logs (
     actor_id INTEGER NULL,
     event_type TEXT NOT NULL,
     target TEXT,
-    details_enc TEXT,
-    ip_hash TEXT,
-    prev_mac TEXT NOT NULL,
+    encrypted_details TEXT,
+    ip_address_hash TEXT,
+    previous_integrity_tag TEXT NOT NULL,
     created_at TEXT NOT NULL,
-    mac_tag TEXT NOT NULL
+    integrity_tag TEXT NOT NULL
 );
 """
 

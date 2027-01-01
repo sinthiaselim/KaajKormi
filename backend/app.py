@@ -130,7 +130,7 @@ def _redirect_for_role(role: str):
 
 
 def _decrypt_user_summary(conn, row: dict) -> dict:
-    mac_ok = constant_time_equals(mac_for_user(conn, row), row.get("mac_tag") or "")
+    mac_ok = constant_time_equals(mac_for_user(conn, row), row.get("integrity_tag") or "")
     return {
         "id": row["id"],
         "name": safe_decrypt_pii(conn, row["name"]),
@@ -238,7 +238,7 @@ def login():
             ensure_initialized(conn)
             email_blind = compute_blind_index(conn, email, "email")
             cur = conn.cursor(dictionary=True)
-            cur.execute("SELECT * FROM users WHERE email_blind_index = %s", (email_blind,))
+            cur.execute("SELECT * FROM users WHERE email_lookup_hash = %s", (email_blind,))
             user = cur.fetchone()
             cur.close()
 
@@ -249,7 +249,7 @@ def login():
                 return render_template("auth/login.html")
 
             # Verify HMAC integrity of user record before trusting it
-            if not constant_time_equals(mac_for_user(conn, user), user.get("mac_tag") or ""):
+            if not constant_time_equals(mac_for_user(conn, user), user.get("integrity_tag") or ""):
                 log_audit_event(conn, user["id"], "mac_tamper_detected", f"user:{user['id']}", "User row HMAC mismatch on login", client_ip())
                 conn.commit()
                 flash("Security integrity check failed for this account. Contact administrator.", "danger")
@@ -269,7 +269,7 @@ def login():
 
             # Step 1 passed -> create Step 2 (2FA OTP) challenge
             challenge = create_2fa_challenge(conn, user["id"])
-            has_totp = bool(user.get("totp_secret_enc"))
+            has_totp = bool(user.get("encrypted_totp_secret"))
 
             if DEMO_SHOW_OTP:
                 flask_session["_demo_otp"] = challenge["otp"]
@@ -376,7 +376,7 @@ def register():
         try:
             ensure_initialized(conn)
             email_blind = compute_blind_index(conn, email, "email")
-            cur.execute("SELECT id FROM users WHERE email_blind_index = %s", (email_blind,))
+            cur.execute("SELECT id FROM users WHERE email_lookup_hash = %s", (email_blind,))
             if cur.fetchone():
                 flash("An account with this email already exists.", "danger")
                 return render_template("auth/register.html")
@@ -393,8 +393,8 @@ def register():
             cur.execute(
                 """
                 INSERT INTO users
-                    (name, email, email_blind_index, password, role, phone, address,
-                     loyalty_points, totp_secret_enc, is_active, updated_at, mac_tag)
+                    (name, email, email_lookup_hash, password, role, phone, address,
+                     loyalty_points, encrypted_totp_secret, is_active, updated_at, integrity_tag)
                 VALUES (%s, %s, %s, %s, %s, %s, %s, 0, NULL, 1, %s, 'PENDING')
                 """,
                 (enc_name, enc_email, email_blind, pw_hash, role, enc_phone, enc_address, now_str),
@@ -405,16 +405,16 @@ def register():
                 "id": user_id,
                 "name": enc_name,
                 "email": enc_email,
-                "email_blind_index": email_blind,
+                "email_lookup_hash": email_blind,
                 "password": pw_hash,
                 "role": role,
                 "phone": enc_phone,
                 "address": enc_address,
                 "loyalty_points": 0,
-                "totp_secret_enc": None,
+                "encrypted_totp_secret": None,
                 "is_active": 1,
             }
-            cur.execute("UPDATE users SET mac_tag = %s WHERE id = %s", (mac_for_user(conn, u_row), user_id))
+            cur.execute("UPDATE users SET integrity_tag = %s WHERE id = %s", (mac_for_user(conn, u_row), user_id))
 
             if role == "worker":
                 job_category = request.form.get("job_category", "electrician")
@@ -433,7 +433,7 @@ def register():
                 }
                 cur.execute(
                     """
-                    INSERT INTO workers (user_id, job_category, wage, experience, skills, availability, rating_avg, mac_tag)
+                    INSERT INTO workers (user_id, job_category, wage, experience, skills, availability, rating_avg, integrity_tag)
                     VALUES (%s, %s, %s, %s, %s, 1, 0.00, %s)
                     """,
                     (user_id, job_category, wage, experience, enc_skills, mac_for_worker(conn, w_row)),
@@ -486,7 +486,7 @@ def view_profile():
         cur.execute("SELECT * FROM users WHERE id = %s", (g.current_user["id"],))
         user_row = cur.fetchone()
         profile = _decrypt_user_summary(conn, user_row)
-        profile["has_totp"] = bool(user_row.get("totp_secret_enc"))
+        profile["has_totp"] = bool(user_row.get("encrypted_totp_secret"))
 
         worker_profile = None
         if user_row["role"] == "worker":
@@ -495,13 +495,13 @@ def view_profile():
             if w:
                 worker_profile = dict(w)
                 worker_profile["skills_dec"] = safe_decrypt_content(conn, w["skills"]) if w.get("skills") else ""
-                worker_profile["mac_valid"] = constant_time_equals(mac_for_worker(conn, w), w.get("mac_tag") or "")
+                worker_profile["mac_valid"] = constant_time_equals(mac_for_worker(conn, w), w.get("integrity_tag") or "")
 
         cur.execute("SELECT * FROM user_keys WHERE user_id = %s", (user_row["id"],))
         user_keys = cur.fetchone()
 
         cur.execute(
-            "SELECT id, created_at, last_activity, expires_at, is_revoked, mac_tag FROM sessions WHERE user_id = %s AND is_revoked = 0 ORDER BY last_activity DESC",
+            "SELECT id, created_at, last_activity, expires_at, is_revoked, integrity_tag FROM sessions WHERE user_id = %s AND is_revoked = 0 ORDER BY last_activity DESC",
             (user_row["id"],),
         )
         active_sessions = cur.fetchall()
@@ -543,8 +543,8 @@ def edit_profile():
                 flash("Name, email, and phone are required.", "danger")
             else:
                 new_blind = compute_blind_index(conn, email, "email")
-                if new_blind != user_row["email_blind_index"]:
-                    cur.execute("SELECT id FROM users WHERE email_blind_index = %s AND id != %s", (new_blind, user_row["id"]))
+                if new_blind != user_row["email_lookup_hash"]:
+                    cur.execute("SELECT id FROM users WHERE email_lookup_hash = %s AND id != %s", (new_blind, user_row["id"]))
                     if cur.fetchone():
                         flash("That email address is already in use.", "danger")
                         cur.close()
@@ -553,22 +553,22 @@ def edit_profile():
                 # Re-encrypt updated profile PII with fresh RSA padding
                 user_row["name"] = encrypt_pii(conn, name)
                 user_row["email"] = encrypt_pii(conn, email)
-                user_row["email_blind_index"] = new_blind
+                user_row["email_lookup_hash"] = new_blind
                 user_row["phone"] = encrypt_pii(conn, phone)
                 user_row["address"] = encrypt_pii(conn, address)
-                user_row["mac_tag"] = mac_for_user(conn, user_row)
+                user_row["integrity_tag"] = mac_for_user(conn, user_row)
                 now_str = _utc_now_str()
 
                 cur.execute(
                     """
                     UPDATE users
-                    SET name=%s, email=%s, email_blind_index=%s, phone=%s, address=%s,
-                        updated_at=%s, mac_tag=%s
+                    SET name=%s, email=%s, email_lookup_hash=%s, phone=%s, address=%s,
+                        updated_at=%s, integrity_tag=%s
                     WHERE id=%s
                     """,
                     (
-                        user_row["name"], user_row["email"], user_row["email_blind_index"],
-                        user_row["phone"], user_row["address"], now_str, user_row["mac_tag"], user_row["id"],
+                        user_row["name"], user_row["email"], user_row["email_lookup_hash"],
+                        user_row["phone"], user_row["address"], now_str, user_row["integrity_tag"], user_row["id"],
                     ),
                 )
 
@@ -579,16 +579,16 @@ def edit_profile():
                     worker_row["availability"] = 1 if request.form.get("availability") == "1" else 0
                     skills = request.form.get("skills", "").strip()
                     worker_row["skills"] = encrypt_content(conn, skills)
-                    worker_row["mac_tag"] = mac_for_worker(conn, worker_row)
+                    worker_row["integrity_tag"] = mac_for_worker(conn, worker_row)
                     cur.execute(
                         """
                         UPDATE workers
-                        SET job_category=%s, wage=%s, experience=%s, skills=%s, availability=%s, mac_tag=%s
+                        SET job_category=%s, wage=%s, experience=%s, skills=%s, availability=%s, integrity_tag=%s
                         WHERE user_id=%s
                         """,
                         (
                             worker_row["job_category"], worker_row["wage"], worker_row["experience"],
-                            worker_row["skills"], worker_row["availability"], worker_row["mac_tag"], user_row["id"],
+                            worker_row["skills"], worker_row["availability"], worker_row["integrity_tag"], user_row["id"],
                         ),
                     )
 
@@ -636,10 +636,10 @@ def change_password():
             return redirect(url_for("view_profile"))
 
         user_row["password"] = hash_password(new_pw)
-        user_row["mac_tag"] = mac_for_user(conn, user_row)
+        user_row["integrity_tag"] = mac_for_user(conn, user_row)
         cur.execute(
-            "UPDATE users SET password=%s, updated_at=%s, mac_tag=%s WHERE id=%s",
-            (user_row["password"], _utc_now_str(), user_row["mac_tag"], user_row["id"]),
+            "UPDATE users SET password=%s, updated_at=%s, integrity_tag=%s WHERE id=%s",
+            (user_row["password"], _utc_now_str(), user_row["integrity_tag"], user_row["id"]),
         )
         cur.close()
 
@@ -666,11 +666,11 @@ def setup_totp():
         cur = conn.cursor(dictionary=True)
         cur.execute("SELECT * FROM users WHERE id = %s", (g.current_user["id"],))
         user_row = cur.fetchone()
-        user_row["totp_secret_enc"] = encrypt_pii(conn, secret_hex)
-        user_row["mac_tag"] = mac_for_user(conn, user_row)
+        user_row["encrypted_totp_secret"] = encrypt_pii(conn, secret_hex)
+        user_row["integrity_tag"] = mac_for_user(conn, user_row)
         cur.execute(
-            "UPDATE users SET totp_secret_enc=%s, mac_tag=%s WHERE id=%s",
-            (user_row["totp_secret_enc"], user_row["mac_tag"], user_row["id"]),
+            "UPDATE users SET encrypted_totp_secret=%s, integrity_tag=%s WHERE id=%s",
+            (user_row["encrypted_totp_secret"], user_row["integrity_tag"], user_row["id"]),
         )
         cur.close()
         log_audit_event(conn, user_row["id"], "totp_configured", f"user:{user_row['id']}", "RFC 6238 TOTP secret stored RSA-encrypted", client_ip())
@@ -731,7 +731,7 @@ def list_posts():
 
         posts = []
         for r in rows:
-            mac_ok = constant_time_equals(mac_for_post(conn, r), r.get("mac_tag") or "")
+            mac_ok = constant_time_equals(mac_for_post(conn, r), r.get("integrity_tag") or "")
             posts.append({
                 "id": r["id"],
                 "author_id": r["author_id"],
@@ -772,13 +772,13 @@ def create_post():
             cur = conn.cursor()
             cur.execute(
                 """
-                INSERT INTO posts (author_id, title, content, category, key_id, updated_at, mac_tag)
+                INSERT INTO posts (author_id, title, content, category, key_id, updated_at, integrity_tag)
                 VALUES (%s, %s, %s, %s, %s, %s, 'PENDING')
                 """,
                 (g.current_user["id"], enc_title, enc_content, category, active_ecc["key_id"], now_str),
             )
             post_id = cur.lastrowid
-            mac_tag = mac_for_post(conn, {
+            integrity_tag = mac_for_post(conn, {
                 "id": post_id,
                 "author_id": g.current_user["id"],
                 "title": enc_title,
@@ -786,7 +786,7 @@ def create_post():
                 "category": category,
                 "key_id": active_ecc["key_id"],
             })
-            cur.execute("UPDATE posts SET mac_tag = %s WHERE id = %s", (mac_tag, post_id))
+            cur.execute("UPDATE posts SET integrity_tag = %s WHERE id = %s", (integrity_tag, post_id))
             cur.close()
             log_audit_event(conn, g.current_user["id"], "post_created", f"post:{post_id}", f"Created ECC-ElGamal encrypted post (key={active_ecc['key_id']})", client_ip())
             conn.commit()
@@ -819,7 +819,7 @@ def view_post(post_id):
             flash("Post not found.", "danger")
             return redirect(url_for("list_posts"))
 
-        mac_ok = constant_time_equals(mac_for_post(conn, r), r.get("mac_tag") or "")
+        mac_ok = constant_time_equals(mac_for_post(conn, r), r.get("integrity_tag") or "")
         post = {
             "id": r["id"],
             "author_id": r["author_id"],
@@ -829,7 +829,7 @@ def view_post(post_id):
             "content": safe_decrypt_content(conn, r["content"]),
             "category": r["category"],
             "key_id": r["key_id"],
-            "mac_tag": r["mac_tag"],
+            "integrity_tag": r["integrity_tag"],
             "title_cipher_preview": (r["title"] or "")[:90] + "...",
             "created_at": r["created_at"],
             "updated_at": r.get("updated_at"),
@@ -873,11 +873,11 @@ def edit_post(post_id):
                 r["content"] = encrypt_content(conn, content)
                 r["category"] = category
                 r["key_id"] = active_ecc["key_id"]
-                r["mac_tag"] = mac_for_post(conn, r)
+                r["integrity_tag"] = mac_for_post(conn, r)
                 now_str = _utc_now_str()
                 cur.execute(
-                    "UPDATE posts SET title=%s, content=%s, category=%s, key_id=%s, updated_at=%s, mac_tag=%s WHERE id=%s",
-                    (r["title"], r["content"], r["category"], r["key_id"], now_str, r["mac_tag"], post_id),
+                    "UPDATE posts SET title=%s, content=%s, category=%s, key_id=%s, updated_at=%s, integrity_tag=%s WHERE id=%s",
+                    (r["title"], r["content"], r["category"], r["key_id"], now_str, r["integrity_tag"], post_id),
                 )
                 cur.close()
                 log_audit_event(conn, g.current_user["id"], "post_edited", f"post:{post_id}", f"Post updated & re-encrypted with {active_ecc['key_id']}", client_ip())
@@ -1029,7 +1029,7 @@ def worker_profile(worker_id):
 
         cur.execute(
             """
-            SELECT r.id, r.request_id, r.rating, r.comment, r.created_at, r.mac_tag
+            SELECT r.id, r.request_id, r.rating, r.comment, r.created_at, r.integrity_tag
             FROM reviews r
             JOIN requests req ON r.request_id = req.id
             WHERE req.worker_id = %s
@@ -1043,7 +1043,7 @@ def worker_profile(worker_id):
                 "rating": rv["rating"],
                 "comment": safe_decrypt_content(conn, rv["comment"]) if rv.get("comment") else "",
                 "created_at": rv["created_at"],
-                "mac_valid": constant_time_equals(mac_for_review(conn, rv), rv.get("mac_tag") or ""),
+                "mac_valid": constant_time_equals(mac_for_review(conn, rv), rv.get("integrity_tag") or ""),
             })
 
         can_review = None
@@ -1095,12 +1095,12 @@ def submit_review(request_id):
             enc_comment = encrypt_content(conn, comment)
 
             cur.execute(
-                "INSERT INTO reviews (request_id, rating, comment, mac_tag) VALUES (%s, %s, %s, 'PENDING')",
+                "INSERT INTO reviews (request_id, rating, comment, integrity_tag) VALUES (%s, %s, %s, 'PENDING')",
                 (request_id, rating, enc_comment),
             )
             rev_id = cur.lastrowid
             rv_mac = mac_for_review(conn, {"id": rev_id, "request_id": request_id, "rating": rating, "comment": enc_comment})
-            cur.execute("UPDATE reviews SET mac_tag = %s WHERE id = %s", (rv_mac, rev_id))
+            cur.execute("UPDATE reviews SET integrity_tag = %s WHERE id = %s", (rv_mac, rev_id))
 
             # Recalculate average rating portably (works on both MySQL and SQLite)
             cur.execute(
@@ -1176,12 +1176,12 @@ def request_service(worker_id):
         cur = conn.cursor()
         sched = (datetime.now(timezone.utc) + timedelta(days=1)).strftime("%Y-%m-%d %H:%M:%S")
         cur.execute(
-            "INSERT INTO requests (customer_id, worker_id, status, scheduled_date, mac_tag) VALUES (%s, %s, 'pending', %s, 'PENDING')",
+            "INSERT INTO requests (customer_id, worker_id, status, scheduled_date, integrity_tag) VALUES (%s, %s, 'pending', %s, 'PENDING')",
             (g.current_user["id"], worker_id, sched),
         )
         req_id = cur.lastrowid
         cur.execute(
-            "UPDATE requests SET mac_tag = %s WHERE id = %s",
+            "UPDATE requests SET integrity_tag = %s WHERE id = %s",
             (mac_for_request(conn, {"id": req_id, "customer_id": g.current_user["id"], "worker_id": worker_id, "status": "pending"}), req_id),
         )
         cur.close()
@@ -1262,7 +1262,7 @@ def process_payment(request_id):
             cur.execute(
                 """
                 INSERT INTO payments
-                    (request_id, amount_paid, payment_method, status, sender_name, sender_number, transaction_id, mac_tag)
+                    (request_id, amount_paid, payment_method, status, sender_name, sender_number, transaction_id, integrity_tag)
                 VALUES (%s, %s, %s, 'pending', %s, %s, %s, 'PENDING')
                 """,
                 (request_id, req_data["wage"], payment_method, enc_sn, enc_num, enc_tx),
@@ -1273,11 +1273,11 @@ def process_payment(request_id):
                 "payment_method": payment_method, "status": "pending",
                 "sender_name": enc_sn, "sender_number": enc_num, "transaction_id": enc_tx,
             })
-            cur.execute("UPDATE payments SET mac_tag = %s WHERE id = %s", (p_mac, pid))
+            cur.execute("UPDATE payments SET integrity_tag = %s WHERE id = %s", (p_mac, pid))
 
             if req_data["status"] == "pending":
                 req_mac = mac_for_request(conn, {"id": request_id, "customer_id": req_data["customer_id"], "worker_id": req_data["worker_id"], "status": "accepted"})
-                cur.execute("UPDATE requests SET status = 'accepted', mac_tag = %s WHERE id = %s", (req_mac, request_id))
+                cur.execute("UPDATE requests SET status = 'accepted', integrity_tag = %s WHERE id = %s", (req_mac, request_id))
 
             cur.close()
             conn.commit()
@@ -1333,7 +1333,7 @@ def payment_success(request_id):
             return redirect(url_for("my_requests"))
 
         cur.execute(
-            "INSERT INTO payments (request_id, amount_paid, payment_method, status, mac_tag) VALUES (%s, %s, %s, 'paid', 'PENDING')",
+            "INSERT INTO payments (request_id, amount_paid, payment_method, status, integrity_tag) VALUES (%s, %s, %s, 'paid', 'PENDING')",
             (request_id, res["wage"], payment_method),
         )
         pid = cur.lastrowid
@@ -1342,9 +1342,9 @@ def payment_success(request_id):
             "payment_method": payment_method, "status": "paid",
             "sender_name": None, "sender_number": None, "transaction_id": None,
         })
-        cur.execute("UPDATE payments SET mac_tag = %s WHERE id = %s", (p_mac, pid))
+        cur.execute("UPDATE payments SET integrity_tag = %s WHERE id = %s", (p_mac, pid))
         req_mac = mac_for_request(conn, {"id": request_id, "customer_id": res["customer_id"], "worker_id": res["worker_id"], "status": "accepted"})
-        cur.execute("UPDATE requests SET status = 'accepted', mac_tag = %s WHERE id = %s", (req_mac, request_id))
+        cur.execute("UPDATE requests SET status = 'accepted', integrity_tag = %s WHERE id = %s", (req_mac, request_id))
         cur.close()
         conn.commit()
         flash("Payment successful!", "success")
@@ -1399,7 +1399,7 @@ def chat(other_user_id):
                 "receiver_id": m["receiver_id"],
                 "message": safe_decrypt_content(conn, m["message"]),
                 "timestamp": m["timestamp"],
-                "mac_valid": constant_time_equals(mac_for_message(conn, m), m.get("mac_tag") or ""),
+                "mac_valid": constant_time_equals(mac_for_message(conn, m), m.get("integrity_tag") or ""),
             })
         cur.close()
         return render_template("chat.html", other_user=other_user, messages=messages)
@@ -1421,12 +1421,12 @@ def send_message():
         enc_msg = encrypt_content(conn, message)
         cur = conn.cursor()
         cur.execute(
-            "INSERT INTO messages (sender_id, receiver_id, message, mac_tag) VALUES (%s, %s, %s, 'PENDING')",
+            "INSERT INTO messages (sender_id, receiver_id, message, integrity_tag) VALUES (%s, %s, %s, 'PENDING')",
             (sender_id, receiver_id, enc_msg),
         )
         mid = cur.lastrowid
         m_mac = mac_for_message(conn, {"id": mid, "sender_id": sender_id, "receiver_id": receiver_id, "message": enc_msg})
-        cur.execute("UPDATE messages SET mac_tag = %s WHERE id = %s", (m_mac, mid))
+        cur.execute("UPDATE messages SET integrity_tag = %s WHERE id = %s", (m_mac, mid))
         cur.close()
         conn.commit()
     finally:
@@ -1568,7 +1568,7 @@ def update_request(request_id, status):
             return redirect(url_for("worker_requests"))
         req_row["status"] = status
         cur.execute(
-            "UPDATE requests SET status = %s, mac_tag = %s WHERE id = %s",
+            "UPDATE requests SET status = %s, integrity_tag = %s WHERE id = %s",
             (status, mac_for_request(conn, req_row), request_id),
         )
         cur.close()
@@ -1595,10 +1595,10 @@ def confirm_payment(request_id):
         cur.execute("SELECT * FROM payments WHERE request_id = %s", (request_id,))
         for p in cur.fetchall():
             p["status"] = "paid"
-            cur.execute("UPDATE payments SET status = 'paid', mac_tag = %s WHERE id = %s", (mac_for_payment(conn, p), p["id"]))
+            cur.execute("UPDATE payments SET status = 'paid', integrity_tag = %s WHERE id = %s", (mac_for_payment(conn, p), p["id"]))
 
         req_row["status"] = "completed"
-        cur.execute("UPDATE requests SET status = 'completed', mac_tag = %s WHERE id = %s", (mac_for_request(conn, req_row), request_id))
+        cur.execute("UPDATE requests SET status = 'completed', integrity_tag = %s WHERE id = %s", (mac_for_request(conn, req_row), request_id))
         cur.close()
         conn.commit()
         flash("Payment confirmed! Job marked as completed.", "success")
@@ -1671,8 +1671,8 @@ def admin_update_role(user_id):
             return redirect(url_for("admin_users"))
         old_role = u["role"]
         u["role"] = new_role
-        u["mac_tag"] = mac_for_user(conn, u)
-        cur.execute("UPDATE users SET role=%s, updated_at=%s, mac_tag=%s WHERE id=%s", (new_role, _utc_now_str(), u["mac_tag"], user_id))
+        u["integrity_tag"] = mac_for_user(conn, u)
+        cur.execute("UPDATE users SET role=%s, updated_at=%s, integrity_tag=%s WHERE id=%s", (new_role, _utc_now_str(), u["integrity_tag"], user_id))
         cur.close()
         # Revoke target user's sessions to enforce new role on next login
         revoke_all_user_sessions(conn, user_id, actor_id=g.current_user["id"])
@@ -1700,8 +1700,8 @@ def admin_toggle_user_active(user_id):
             flash("User not found.", "danger")
             return redirect(url_for("admin_users"))
         u["is_active"] = 0 if u.get("is_active", 1) else 1
-        u["mac_tag"] = mac_for_user(conn, u)
-        cur.execute("UPDATE users SET is_active=%s, mac_tag=%s WHERE id=%s", (u["is_active"], u["mac_tag"], user_id))
+        u["integrity_tag"] = mac_for_user(conn, u)
+        cur.execute("UPDATE users SET is_active=%s, integrity_tag=%s WHERE id=%s", (u["is_active"], u["integrity_tag"], user_id))
         cur.close()
         if not u["is_active"]:
             revoke_all_user_sessions(conn, user_id, actor_id=g.current_user["id"])
@@ -1794,7 +1794,7 @@ def admin_db_inspector():
     conn = get_db_connection()
     try:
         cur = conn.cursor(dictionary=True)
-        cur.execute("SELECT id, name, email, phone, password, role, mac_tag FROM users ORDER BY id ASC LIMIT 10")
+        cur.execute("SELECT id, name, email, phone, password, role, integrity_tag FROM users ORDER BY id ASC LIMIT 10")
         users_preview = []
         for u in cur.fetchall():
             users_preview.append({
@@ -1805,10 +1805,10 @@ def admin_db_inspector():
                 "email_enc": u["email"][:65] + "...",
                 "email_dec": safe_decrypt_pii(conn, u["email"]),
                 "password_hash": u["password"][:45] + "...",
-                "mac_tag": u["mac_tag"][:20] + "...",
+                "integrity_tag": u["integrity_tag"][:20] + "...",
             })
 
-        cur.execute("SELECT id, title, content, key_id, mac_tag FROM posts ORDER BY id DESC LIMIT 10")
+        cur.execute("SELECT id, title, content, key_id, integrity_tag FROM posts ORDER BY id DESC LIMIT 10")
         posts_preview = []
         for p in cur.fetchall():
             posts_preview.append({
@@ -1816,19 +1816,19 @@ def admin_db_inspector():
                 "key_id": p["key_id"],
                 "title_enc": p["title"][:65] + "...",
                 "title_dec": safe_decrypt_content(conn, p["title"]),
-                "mac_tag": p["mac_tag"][:20] + "...",
+                "integrity_tag": p["integrity_tag"][:20] + "...",
             })
 
-        cur.execute("SELECT key_id, algorithm, version, status, wrapped_by, encrypted_private_key, mac_tag FROM encryption_keys ORDER BY id DESC LIMIT 12")
+        cur.execute("SELECT key_id, algorithm, version, status, encrypted_by_algorithm, encrypted_private_key, integrity_tag FROM encryption_keys ORDER BY id DESC LIMIT 12")
         keys_preview = [
             {
                 "key_id": k["key_id"],
                 "algorithm": k["algorithm"],
                 "version": k["version"],
                 "status": k["status"],
-                "wrapped_by": k["wrapped_by"],
+                "encrypted_by_algorithm": k["encrypted_by_algorithm"],
                 "priv_enc": k["encrypted_private_key"][:65] + "...",
-                "mac_tag": k["mac_tag"][:20] + "...",
+                "integrity_tag": k["integrity_tag"][:20] + "...",
             }
             for k in cur.fetchall()
         ]
@@ -1902,9 +1902,9 @@ def admin_audit():
                 "actor_id": r["actor_id"],
                 "event_type": r["event_type"],
                 "target": r["target"],
-                "details": safe_decrypt_content(conn, r["details_enc"]) if r.get("details_enc") else "",
-                "prev_mac": (r.get("prev_mac") or "")[:14] + "...",
-                "mac_tag": (r.get("mac_tag") or "")[:14] + "...",
+                "details": safe_decrypt_content(conn, r["encrypted_details"]) if r.get("encrypted_details") else "",
+                "previous_integrity_tag": (r.get("previous_integrity_tag") or "")[:14] + "...",
+                "integrity_tag": (r.get("integrity_tag") or "")[:14] + "...",
                 "created_at": r["created_at"],
             })
         return render_template("admin/audit.html", logs=logs)

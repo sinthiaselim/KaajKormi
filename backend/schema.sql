@@ -2,7 +2,7 @@
 -- CSE447 Lab Project: All PII, posts, messages, reviews, payments, audit logs,
 -- and private keys are stored encrypted using from-scratch RSA & ECC-ElGamal.
 -- Passwords are stored salted & hashed with from-scratch PBKDF2-HMAC-SHA256.
--- Every critical record is protected with an HMAC-SHA256 integrity tag (mac_tag).
+-- Every critical record is protected with an HMAC-SHA256 integrity tag (integrity_tag).
 
 CREATE TABLE IF NOT EXISTS encryption_keys (
     id INT AUTO_INCREMENT PRIMARY KEY,
@@ -10,45 +10,45 @@ CREATE TABLE IF NOT EXISTS encryption_keys (
     algorithm ENUM('RSA', 'ECC', 'MAC', 'BLIND_IDX') NOT NULL,
     version INT NOT NULL,
     status ENUM('active', 'retired', 'revoked') NOT NULL DEFAULT 'active',
-    wrapped_by VARCHAR(32) NOT NULL,
-    public_key_json LONGTEXT NOT NULL,
+    encrypted_by_algorithm VARCHAR(32) NOT NULL,
+    public_key LONGTEXT NOT NULL,
     encrypted_private_key LONGTEXT NOT NULL,
-    fingerprint VARCHAR(128) NOT NULL,
+    key_fingerprint VARCHAR(128) NOT NULL,
     created_by INT NULL,
     created_at VARCHAR(32) NOT NULL,
     rotated_at VARCHAR(32) NULL,
-    mac_tag VARCHAR(64) NOT NULL
+    integrity_tag VARCHAR(64) NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS users (
     id INT AUTO_INCREMENT PRIMARY KEY,
     name LONGTEXT NOT NULL,
     email LONGTEXT NOT NULL,
-    email_blind_index VARCHAR(64) NOT NULL UNIQUE,
+    email_lookup_hash VARCHAR(64) NOT NULL UNIQUE,
     password VARCHAR(255) NOT NULL,
     role ENUM('customer', 'worker', 'admin') NOT NULL,
     phone LONGTEXT,
     address LONGTEXT,
     loyalty_points INT DEFAULT 0,
-    totp_secret_enc LONGTEXT NULL,
+    encrypted_totp_secret LONGTEXT NULL,
     is_active TINYINT(1) DEFAULT 1,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at VARCHAR(32) NULL,
-    mac_tag VARCHAR(64) NOT NULL
+    integrity_tag VARCHAR(64) NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS user_keys (
     id INT AUTO_INCREMENT PRIMARY KEY,
     user_id INT NOT NULL UNIQUE,
-    rsa_public_key_json LONGTEXT NOT NULL,
-    rsa_private_key_enc LONGTEXT NOT NULL,
+    rsa_public_key LONGTEXT NOT NULL,
+    encrypted_rsa_private_key LONGTEXT NOT NULL,
     rsa_fingerprint VARCHAR(128) NOT NULL,
-    ecc_public_key_json LONGTEXT NOT NULL,
-    ecc_private_key_enc LONGTEXT NOT NULL,
+    ecc_public_key LONGTEXT NOT NULL,
+    encrypted_ecc_private_key LONGTEXT NOT NULL,
     ecc_fingerprint VARCHAR(128) NOT NULL,
     created_at VARCHAR(32) NOT NULL,
     updated_at VARCHAR(32) NOT NULL,
-    mac_tag VARCHAR(64) NOT NULL,
+    integrity_tag VARCHAR(64) NOT NULL,
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );
 
@@ -60,7 +60,7 @@ CREATE TABLE IF NOT EXISTS workers (
     skills LONGTEXT,
     availability TINYINT(1) DEFAULT 1,
     rating_avg DECIMAL(3, 2) DEFAULT 0.00,
-    mac_tag VARCHAR(64) NOT NULL,
+    integrity_tag VARCHAR(64) NOT NULL,
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );
 
@@ -73,7 +73,7 @@ CREATE TABLE IF NOT EXISTS posts (
     key_id VARCHAR(64) NOT NULL,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at VARCHAR(32) NULL,
-    mac_tag VARCHAR(64) NOT NULL,
+    integrity_tag VARCHAR(64) NOT NULL,
     FOREIGN KEY (author_id) REFERENCES users(id) ON DELETE CASCADE
 );
 
@@ -84,7 +84,7 @@ CREATE TABLE IF NOT EXISTS requests (
     status ENUM('pending', 'accepted', 'completed', 'rejected', 'cancelled') DEFAULT 'pending',
     request_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     scheduled_date TIMESTAMP NULL,
-    mac_tag VARCHAR(64) NOT NULL,
+    integrity_tag VARCHAR(64) NOT NULL,
     FOREIGN KEY (customer_id) REFERENCES users(id),
     FOREIGN KEY (worker_id) REFERENCES workers(user_id)
 );
@@ -99,7 +99,7 @@ CREATE TABLE IF NOT EXISTS payments (
     sender_number LONGTEXT,
     transaction_id LONGTEXT,
     payment_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    mac_tag VARCHAR(64) NOT NULL,
+    integrity_tag VARCHAR(64) NOT NULL,
     FOREIGN KEY (request_id) REFERENCES requests(id)
 );
 
@@ -109,7 +109,7 @@ CREATE TABLE IF NOT EXISTS reviews (
     rating INT NOT NULL CHECK (rating >= 1 AND rating <= 5),
     comment LONGTEXT,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    mac_tag VARCHAR(64) NOT NULL,
+    integrity_tag VARCHAR(64) NOT NULL,
     FOREIGN KEY (request_id) REFERENCES requests(id)
 );
 
@@ -119,7 +119,7 @@ CREATE TABLE IF NOT EXISTS messages (
     receiver_id INT NOT NULL,
     message LONGTEXT,
     timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    mac_tag VARCHAR(64) NOT NULL,
+    integrity_tag VARCHAR(64) NOT NULL,
     FOREIGN KEY (sender_id) REFERENCES users(id),
     FOREIGN KEY (receiver_id) REFERENCES users(id)
 );
@@ -130,14 +130,14 @@ CREATE TABLE IF NOT EXISTS two_factor_challenges (
     user_id INT NOT NULL,
     otp_salt VARCHAR(32) NOT NULL,
     otp_hash VARCHAR(64) NOT NULL,
-    otp_encrypted LONGTEXT NOT NULL,
+    encrypted_otp LONGTEXT NOT NULL,
     attempts INT DEFAULT 0,
     expires_at VARCHAR(32) NOT NULL,
     used TINYINT(1) DEFAULT 0,
-    ip_hash VARCHAR(64),
-    ua_hash VARCHAR(64),
+    ip_address_hash VARCHAR(64),
+    browser_hash VARCHAR(64),
     created_at VARCHAR(32) NOT NULL,
-    mac_tag VARCHAR(64) NOT NULL,
+    integrity_tag VARCHAR(64) NOT NULL,
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );
 
@@ -147,13 +147,13 @@ CREATE TABLE IF NOT EXISTS sessions (
     user_id INT NOT NULL,
     role VARCHAR(20) NOT NULL,
     csrf_token VARCHAR(64) NOT NULL,
-    ip_hash VARCHAR(64) NOT NULL,
-    ua_hash VARCHAR(64) NOT NULL,
+    ip_address_hash VARCHAR(64) NOT NULL,
+    browser_hash VARCHAR(64) NOT NULL,
     created_at VARCHAR(32) NOT NULL,
     last_activity VARCHAR(32) NOT NULL,
     expires_at VARCHAR(32) NOT NULL,
     is_revoked TINYINT(1) DEFAULT 0,
-    mac_tag VARCHAR(64) NOT NULL,
+    integrity_tag VARCHAR(64) NOT NULL,
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );
 
@@ -162,9 +162,9 @@ CREATE TABLE IF NOT EXISTS audit_logs (
     actor_id INT NULL,
     event_type VARCHAR(64) NOT NULL,
     target VARCHAR(128),
-    details_enc LONGTEXT,
-    ip_hash VARCHAR(64),
-    prev_mac VARCHAR(64) NOT NULL,
+    encrypted_details LONGTEXT,
+    ip_address_hash VARCHAR(64),
+    previous_integrity_tag VARCHAR(64) NOT NULL,
     created_at VARCHAR(32) NOT NULL,
-    mac_tag VARCHAR(64) NOT NULL
+    integrity_tag VARCHAR(64) NOT NULL
 );

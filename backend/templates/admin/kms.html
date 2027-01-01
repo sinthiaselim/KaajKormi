@@ -52,8 +52,8 @@
                 <th>Algorithm</th>
                 <th>Ver</th>
                 <th>Status</th>
-                <th>Wrapped By</th>
-                <th>Fingerprint</th>
+                <th>Encrypted By</th>
+                <th>Key Fingerprint</th>
                 <th>Created / Rotated</th>
                 <th>Action</th>
             </tr>
@@ -65,8 +65,8 @@
                 <td><span class="{{ 'badge-rsa' if k.algorithm == 'RSA' else 'badge-ecc' }}">{{ k.algorithm }}</span></td>
                 <td>v{{ k.version }}</td>
                 <td><span class="badge-status badge-status-{{ k.status }}">{{ k.status|upper }}</span></td>
-                <td class="mono">{{ k.wrapped_by }}</td>
-                <td class="mono">{{ k.fingerprint }}</td>
+                <td class="mono">{{ k.encrypted_by_algorithm }}</td>
+                <td class="mono">{{ k.key_fingerprint }}</td>
                 <td style="font-size: 0.78rem;">{{ k.created_at }}{% if k.rotated_at %}<br><span class="text-muted">Rot: {{ k.rotated_at }}</span>{% endif %}</td>
                 <td>
                     {% if k.status == 'retired' %}

@@ -131,22 +131,22 @@ def create_session(conn, user_id: int, role: str) -> tuple:
         "user_id": user_id,
         "role": role,
         "csrf_token": csrf_token,
-        "ip_hash": ip_hash,
-        "ua_hash": ua_hash,
+        "ip_address_hash": ip_hash,
+        "browser_hash": ua_hash,
         "expires_at": expires_at,
         "is_revoked": 0,
     }
-    mac_tag = mac_for_session(conn, row_data)
+    integrity_tag = mac_for_session(conn, row_data)
 
     cur = conn.cursor()
     cur.execute(
         """
         INSERT INTO sessions
-            (token_hash, user_id, role, csrf_token, ip_hash, ua_hash,
-             created_at, last_activity, expires_at, is_revoked, mac_tag)
+            (token_hash, user_id, role, csrf_token, ip_address_hash, browser_hash,
+             created_at, last_activity, expires_at, is_revoked, integrity_tag)
         VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 0, %s)
         """,
-        (token_hash, user_id, role, csrf_token, ip_hash, ua_hash, now_str, now_str, expires_at, mac_tag),
+        (token_hash, user_id, role, csrf_token, ip_hash, ua_hash, now_str, now_str, expires_at, integrity_tag),
     )
     cur.close()
     return raw_token, csrf_token, expires_at
@@ -181,7 +181,7 @@ def revoke_session_by_token(conn, raw_token: str):
     if row:
         row["is_revoked"] = 1
         new_mac = mac_for_session(conn, row)
-        cur.execute("UPDATE sessions SET is_revoked = 1, mac_tag = %s WHERE id = %s", (new_mac, row["id"]))
+        cur.execute("UPDATE sessions SET is_revoked = 1, integrity_tag = %s WHERE id = %s", (new_mac, row["id"]))
     cur.close()
 
 
@@ -197,7 +197,7 @@ def revoke_session_by_id(conn, session_id: int, actor_id=None, owner_only_user_i
         return False
     row["is_revoked"] = 1
     new_mac = mac_for_session(conn, row)
-    cur.execute("UPDATE sessions SET is_revoked = 1, mac_tag = %s WHERE id = %s", (new_mac, session_id))
+    cur.execute("UPDATE sessions SET is_revoked = 1, integrity_tag = %s WHERE id = %s", (new_mac, session_id))
     cur.close()
     log_audit_event(conn, actor_id, "session_revoked", f"session:{session_id}", f"Revoked session for user_id={row['user_id']}", client_ip())
     conn.commit()
@@ -210,7 +210,7 @@ def revoke_all_user_sessions(conn, user_id: int, actor_id=None):
     for row in cur.fetchall():
         row["is_revoked"] = 1
         new_mac = mac_for_session(conn, row)
-        cur.execute("UPDATE sessions SET is_revoked = 1, mac_tag = %s WHERE id = %s", (new_mac, row["id"]))
+        cur.execute("UPDATE sessions SET is_revoked = 1, integrity_tag = %s WHERE id = %s", (new_mac, row["id"]))
     cur.close()
     log_audit_event(conn, actor_id, "sessions_revoked_all", f"user:{user_id}", "All active sessions revoked", client_ip())
 
@@ -248,10 +248,10 @@ def load_current_session():
 
         # 1. Verify HMAC integrity of session row
         expected_mac = mac_for_session(conn, sess_row)
-        if not constant_time_equals(expected_mac, sess_row.get("mac_tag") or ""):
+        if not constant_time_equals(expected_mac, sess_row.get("integrity_tag") or ""):
             sess_row["is_revoked"] = 1
             rev_mac = mac_for_session(conn, sess_row)
-            cur.execute("UPDATE sessions SET is_revoked = 1, mac_tag = %s WHERE id = %s", (rev_mac, sess_row["id"]))
+            cur.execute("UPDATE sessions SET is_revoked = 1, integrity_tag = %s WHERE id = %s", (rev_mac, sess_row["id"]))
             log_audit_event(conn, sess_row["user_id"], "mac_tamper_detected", f"session:{sess_row['id']}", "Session row HMAC mismatch", client_ip())
             conn.commit()
             cur.close()
@@ -265,7 +265,7 @@ def load_current_session():
         if now > expires_at or (now - last_activity) > timedelta(minutes=IDLE_TIMEOUT_MINUTES):
             sess_row["is_revoked"] = 1
             rev_mac = mac_for_session(conn, sess_row)
-            cur.execute("UPDATE sessions SET is_revoked = 1, mac_tag = %s WHERE id = %s", (rev_mac, sess_row["id"]))
+            cur.execute("UPDATE sessions SET is_revoked = 1, integrity_tag = %s WHERE id = %s", (rev_mac, sess_row["id"]))
             conn.commit()
             cur.close()
             _clear_display_session()
@@ -273,12 +273,12 @@ def load_current_session():
 
         # 3. Anti-hijacking binding checks (User-Agent always, IP optional via STRICT_IP_BINDING)
         ip_hash, ua_hash = hash_client_context(sess_row["csrf_token"])
-        ua_ok = constant_time_equals(ua_hash, sess_row["ua_hash"])
-        ip_ok = constant_time_equals(ip_hash, sess_row["ip_hash"])
+        ua_ok = constant_time_equals(ua_hash, sess_row["browser_hash"])
+        ip_ok = constant_time_equals(ip_hash, sess_row["ip_address_hash"])
         if not ua_ok or (STRICT_IP_BINDING and not ip_ok):
             sess_row["is_revoked"] = 1
             rev_mac = mac_for_session(conn, sess_row)
-            cur.execute("UPDATE sessions SET is_revoked = 1, mac_tag = %s WHERE id = %s", (rev_mac, sess_row["id"]))
+            cur.execute("UPDATE sessions SET is_revoked = 1, integrity_tag = %s WHERE id = %s", (rev_mac, sess_row["id"]))
             log_audit_event(
                 conn,
                 sess_row["user_id"],
@@ -300,7 +300,7 @@ def load_current_session():
             _clear_display_session()
             return
 
-        user_mac_ok = constant_time_equals(mac_for_user(conn, user_row), user_row.get("mac_tag") or "")
+        user_mac_ok = constant_time_equals(mac_for_user(conn, user_row), user_row.get("integrity_tag") or "")
         dec_name = safe_decrypt_pii(conn, user_row["name"], "[MAC/DECRYPT ERROR]")
         dec_email = safe_decrypt_pii(conn, user_row["email"], "[MAC/DECRYPT ERROR]")
         dec_phone = safe_decrypt_pii(conn, user_row["phone"], "") if user_row.get("phone") else ""
@@ -370,11 +370,11 @@ def create_2fa_challenge(conn, user_id: int) -> dict:
         "user_id": user_id,
         "otp_salt": otp_salt,
         "otp_hash": otp_hash,
-        "otp_encrypted": otp_encrypted,
+        "encrypted_otp": otp_encrypted,
         "expires_at": expires_at,
         "used": 0,
     }
-    mac_tag = mac_for_challenge(conn, row_data)
+    integrity_tag = mac_for_challenge(conn, row_data)
 
     cur = conn.cursor()
     # Invalidate older unused challenges for the same user
@@ -382,11 +382,11 @@ def create_2fa_challenge(conn, user_id: int) -> dict:
     cur.execute(
         """
         INSERT INTO two_factor_challenges
-            (challenge_token_hash, user_id, otp_salt, otp_hash, otp_encrypted,
-             attempts, expires_at, used, ip_hash, ua_hash, created_at, mac_tag)
+            (challenge_token_hash, user_id, otp_salt, otp_hash, encrypted_otp,
+             attempts, expires_at, used, ip_address_hash, browser_hash, created_at, integrity_tag)
         VALUES (%s, %s, %s, %s, %s, 0, %s, 0, %s, %s, %s, %s)
         """,
-        (challenge_token_hash, user_id, otp_salt, otp_hash, otp_encrypted, expires_at, ip_hash, ua_hash, now_str, mac_tag),
+        (challenge_token_hash, user_id, otp_salt, otp_hash, otp_encrypted, expires_at, ip_hash, ua_hash, now_str, integrity_tag),
     )
     cur.close()
     log_audit_event(conn, user_id, "2fa_sent", f"user:{user_id}", "2FA OTP challenge generated (RSA-encrypted)", client_ip())
@@ -416,7 +416,7 @@ def verify_2fa_challenge(conn, raw_challenge_token: str, submitted_code: str) ->
         return False, None, "Invalid or already used verification session. Please log in again."
 
     # Verify HMAC tag on challenge row
-    if not constant_time_equals(mac_for_challenge(conn, ch), ch.get("mac_tag") or ""):
+    if not constant_time_equals(mac_for_challenge(conn, ch), ch.get("integrity_tag") or ""):
         cur.close()
         log_audit_event(conn, ch["user_id"], "mac_tamper_detected", f"2fa:{ch['id']}", "2FA challenge row HMAC mismatch", client_ip())
         conn.commit()
@@ -425,7 +425,7 @@ def verify_2fa_challenge(conn, raw_challenge_token: str, submitted_code: str) ->
     if _utc_now() > _parse_dt(ch["expires_at"]):
         ch["used"] = 1
         cur.execute(
-            "UPDATE two_factor_challenges SET used = 1, mac_tag = %s WHERE id = %s",
+            "UPDATE two_factor_challenges SET used = 1, integrity_tag = %s WHERE id = %s",
             (mac_for_challenge(conn, ch), ch["id"]),
         )
         cur.close()
@@ -438,7 +438,7 @@ def verify_2fa_challenge(conn, raw_challenge_token: str, submitted_code: str) ->
 
     # Browser binding check on 2FA step
     _, ua_hash = hash_client_context(ch["challenge_token_hash"])
-    if not constant_time_equals(ua_hash, ch.get("ua_hash") or ""):
+    if not constant_time_equals(ua_hash, ch.get("browser_hash") or ""):
         cur.close()
         log_audit_event(conn, ch["user_id"], "session_hijack_detected", f"2fa:{ch['id']}", "UA mismatch during 2FA", client_ip())
         conn.commit()
@@ -451,9 +451,9 @@ def verify_2fa_challenge(conn, raw_challenge_token: str, submitted_code: str) ->
     totp_ok = False
     cur.execute("SELECT * FROM users WHERE id = %s", (ch["user_id"],))
     user_row = cur.fetchone()
-    if user_row and user_row.get("totp_secret_enc"):
+    if user_row and user_row.get("encrypted_totp_secret"):
         try:
-            totp_secret_hex = decrypt_pii(conn, user_row["totp_secret_enc"])
+            totp_secret_hex = decrypt_pii(conn, user_row["encrypted_totp_secret"])
             totp_ok = verify_totp(bytes.fromhex(totp_secret_hex), code)
         except Exception:
             totp_ok = False
@@ -469,7 +469,7 @@ def verify_2fa_challenge(conn, raw_challenge_token: str, submitted_code: str) ->
     # Mark challenge used
     ch["used"] = 1
     cur.execute(
-        "UPDATE two_factor_challenges SET used = 1, mac_tag = %s WHERE id = %s",
+        "UPDATE two_factor_challenges SET used = 1, integrity_tag = %s WHERE id = %s",
         (mac_for_challenge(conn, ch), ch["id"]),
     )
     cur.close()
