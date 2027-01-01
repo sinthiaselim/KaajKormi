@@ -41,6 +41,8 @@ Open **http://127.0.0.1:5000** in your browser.
    ```
 4. Type that 6-digit code on `/verify-2fa` to finish logging in.
 
+Email addresses remain RSA-encrypted in the database. For login and duplicate-email checks, the application decrypts stored addresses and compares them; it does not use a blind-index field or optional TOTP.
+
 ### Demo Accounts
 - **Admin:** `admin@kaajkormi.local` / `Admin@12345!`
 - **Customer:** `customer@kaajkormi.local` / `Customer@123!`

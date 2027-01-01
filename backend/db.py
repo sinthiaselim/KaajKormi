@@ -52,13 +52,11 @@ CREATE TABLE IF NOT EXISTS users (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
     email TEXT NOT NULL,
-    email_lookup_hash TEXT NOT NULL UNIQUE,
     password TEXT NOT NULL,
     role TEXT NOT NULL CHECK(role IN ('customer', 'worker', 'admin')),
     phone TEXT,
     address TEXT,
     loyalty_points INTEGER DEFAULT 0,
-    encrypted_totp_secret TEXT NULL,
     is_active INTEGER DEFAULT 1,
     created_at TEXT DEFAULT CURRENT_TIMESTAMP,
     updated_at TEXT NULL,
@@ -197,6 +195,121 @@ CREATE TABLE IF NOT EXISTS audit_logs (
     integrity_tag TEXT NOT NULL
 );
 """
+
+
+def migrate_removed_security_features(conn):
+    """Remove legacy TOTP/blind-index fields while preserving user records."""
+    if conn.engine == "sqlite":
+        raw = conn._conn
+        columns = {row[1] for row in raw.execute("PRAGMA table_info(users)").fetchall()}
+    else:
+        cur = conn.cursor(dictionary=True)
+        cur.execute("SHOW COLUMNS FROM users")
+        columns = {row["Field"] for row in cur.fetchall()}
+        cur.close()
+
+    legacy_columns = {"email_lookup_hash", "encrypted_totp_secret"} & columns
+    if legacy_columns and legacy_columns != {"email_lookup_hash", "encrypted_totp_secret"}:
+        raise RuntimeError("Cannot migrate partially removed user security fields.")
+
+    cur = conn.cursor(dictionary=True)
+    cur.execute("SELECT * FROM users")
+    users = cur.fetchall()
+    cur.execute("SELECT id FROM encryption_keys WHERE algorithm = %s", ("BLIND_IDX",))
+    legacy_blind_keys = cur.fetchall()
+    cur.close()
+    if not legacy_columns and not legacy_blind_keys:
+        return
+
+    from crypto.kms import get_mac_key, mac_for_user
+    from crypto.sha256_utils import compute_record_mac, constant_time_equals
+
+    mac_key = get_mac_key(conn)
+    new_tags = {}
+    for user in users:
+        if legacy_columns:
+            legacy_tag = compute_record_mac(
+                mac_key,
+                "users",
+                user["id"],
+                user["name"],
+                user["email"],
+                user["email_lookup_hash"],
+                user["password"],
+                user["role"],
+                user.get("phone"),
+                user.get("address"),
+                user.get("loyalty_points", 0),
+                user.get("encrypted_totp_secret"),
+                int(bool(user.get("is_active", 1))),
+            )
+            if not constant_time_equals(legacy_tag, user.get("integrity_tag") or ""):
+                raise RuntimeError(
+                    f"Cannot migrate user {user['id']}: legacy integrity check failed."
+                )
+        new_tags[user["id"]] = mac_for_user(conn, user)
+
+    if conn.engine == "sqlite":
+        raw = conn._conn
+        raw.execute("PRAGMA foreign_keys = OFF")
+        try:
+            raw.execute("BEGIN")
+            if legacy_columns:
+                raw.execute(
+                    """
+                    CREATE TABLE users_migrated (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        name TEXT NOT NULL,
+                        email TEXT NOT NULL,
+                        password TEXT NOT NULL,
+                        role TEXT NOT NULL CHECK(role IN ('customer', 'worker', 'admin')),
+                        phone TEXT,
+                        address TEXT,
+                        loyalty_points INTEGER DEFAULT 0,
+                        is_active INTEGER DEFAULT 1,
+                        created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                        updated_at TEXT NULL,
+                        integrity_tag TEXT NOT NULL
+                    )
+                    """
+                )
+                raw.execute(
+                    """
+                    INSERT INTO users_migrated
+                        (id, name, email, password, role, phone, address,
+                         loyalty_points, is_active, created_at, updated_at, integrity_tag)
+                    SELECT id, name, email, password, role, phone, address,
+                           loyalty_points, is_active, created_at, updated_at, integrity_tag
+                    FROM users
+                    """
+                )
+                raw.execute("DROP TABLE users")
+                raw.execute("ALTER TABLE users_migrated RENAME TO users")
+            for user_id, tag in new_tags.items():
+                raw.execute("UPDATE users SET integrity_tag = ? WHERE id = ?", (tag, user_id))
+            if legacy_blind_keys:
+                raw.execute("DELETE FROM encryption_keys WHERE algorithm = 'BLIND_IDX'")
+            raw.commit()
+        except Exception:
+            raw.rollback()
+            raise
+        finally:
+            raw.execute("PRAGMA foreign_keys = ON")
+    else:
+        cur = conn.cursor()
+        if legacy_columns:
+            for user_id, tag in new_tags.items():
+                cur.execute("UPDATE users SET integrity_tag = %s WHERE id = %s", (tag, user_id))
+            conn.commit()
+            cur.execute("ALTER TABLE users DROP COLUMN email_lookup_hash")
+            cur.execute("ALTER TABLE users DROP COLUMN encrypted_totp_secret")
+        if legacy_blind_keys:
+            cur.execute("DELETE FROM encryption_keys WHERE algorithm = %s", ("BLIND_IDX",))
+        cur.execute(
+            "ALTER TABLE encryption_keys MODIFY COLUMN algorithm ENUM('RSA', 'ECC', 'MAC') NOT NULL"
+        )
+        conn.commit()
+        cur.close()
 
 
 def _convert_params_to_sqlite(sql: str) -> str:

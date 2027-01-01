@@ -9,7 +9,6 @@ import os
 from datetime import datetime, timedelta, timezone
 
 from crypto.kms import (
-    compute_blind_index,
     encrypt_content,
     encrypt_pii,
     ensure_initialized,
@@ -22,19 +21,20 @@ from crypto.kms import (
     mac_for_user,
     mac_for_worker,
     provision_user_keys,
+    safe_decrypt_pii,
 )
 from crypto.sha256_utils import hash_password
-from db import get_db_connection, init_db
+from db import get_db_connection, init_db, migrate_removed_security_features
 
 
 def _create_user_if_missing(conn, name, email, password, role, phone, address, worker_info=None):
-    blind = compute_blind_index(conn, email, "email")
     cur = conn.cursor(dictionary=True)
-    cur.execute("SELECT id FROM users WHERE email_lookup_hash = %s", (blind,))
-    existing = cur.fetchone()
-    if existing:
-        cur.close()
-        return existing["id"], False
+    cur.execute("SELECT * FROM users")
+    for existing in cur.fetchall():
+        existing_email = safe_decrypt_pii(conn, existing["email"], fallback=None)
+        if existing_email and existing_email.strip().lower() == email.strip().lower():
+            cur.close()
+            return existing["id"], False
 
     enc_name = encrypt_pii(conn, name)
     enc_email = encrypt_pii(conn, email.strip().lower())
@@ -46,11 +46,11 @@ def _create_user_if_missing(conn, name, email, password, role, phone, address, w
     cur.execute(
         """
         INSERT INTO users
-            (name, email, email_lookup_hash, password, role, phone, address,
-             loyalty_points, encrypted_totp_secret, is_active, updated_at, integrity_tag)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, 0, NULL, 1, %s, 'PENDING')
+            (name, email, password, role, phone, address,
+             loyalty_points, is_active, updated_at, integrity_tag)
+        VALUES (%s, %s, %s, %s, %s, %s, 0, 1, %s, 'PENDING')
         """,
-        (enc_name, enc_email, blind, pw_hash, role, enc_phone, enc_address, now_str),
+        (enc_name, enc_email, pw_hash, role, enc_phone, enc_address, now_str),
     )
     user_id = cur.lastrowid
 
@@ -58,13 +58,11 @@ def _create_user_if_missing(conn, name, email, password, role, phone, address, w
         "id": user_id,
         "name": enc_name,
         "email": enc_email,
-        "email_lookup_hash": blind,
         "password": pw_hash,
         "role": role,
         "phone": enc_phone,
         "address": enc_address,
         "loyalty_points": 0,
-        "encrypted_totp_secret": None,
         "is_active": 1,
     }
     cur.execute("UPDATE users SET integrity_tag = %s WHERE id = %s", (mac_for_user(conn, u_row), user_id))
@@ -111,6 +109,7 @@ def seed():
 
     try:
         ensure_initialized(conn)
+        migrate_removed_security_features(conn)
 
         admin_pw = os.environ.get("DEFAULT_ADMIN_PASSWORD", "Admin@12345!")
         admin_id, admin_created = _create_user_if_missing(

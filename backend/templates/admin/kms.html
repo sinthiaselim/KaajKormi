@@ -19,11 +19,10 @@
         <form action="{{ url_for('admin_kms_rotate') }}" method="POST" style="display: flex; gap: 0.5rem; flex-wrap: wrap;">
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
             <select name="algorithm" class="form-select" style="flex: 1;">
-                <option value="ALL">Rotate ALL (RSA + ECC + MAC + BLIND_IDX)</option>
+                <option value="ALL">Rotate ALL (RSA + ECC + MAC)</option>
                 <option value="RSA">Rotate RSA only (re-encrypts PII)</option>
                 <option value="ECC">Rotate ECC only (re-encrypts posts/messages/reviews)</option>
                 <option value="MAC">Rotate MAC key only (re-signs all rows)</option>
-                <option value="BLIND_IDX">Rotate Blind Index key</option>
             </select>
             <button type="submit" class="btn btn-primary">Rotate Now</button>
         </form>

@@ -35,12 +35,12 @@
         <div>
             <span class="badge-rsa">RSA ({{ pub_keys.RSA.key_id }})</span>
             <span class="mono" style="margin-left: 0.5rem;">{{ pub_keys.RSA.fingerprint }}</span>
-            <br><small class="text-muted">Encrypts user PII (name, email, phone, address), 2FA OTPs, TOTP secrets, and wraps ECC private keys + MAC key.</small>
+            <br><small class="text-muted">Encrypts user PII (name, email, phone, address) and 2FA OTPs; wraps ECC private keys + MAC key.</small>
         </div>
         <div>
             <span class="badge-ecc">ECC-ElGamal ({{ pub_keys.ECC.key_id }})</span>
             <span class="mono" style="margin-left: 0.5rem;">{{ pub_keys.ECC.fingerprint }}</span>
-            <br><small class="text-muted">Encrypts posts, worker skills, messages, reviews, payment details, audit details, and wraps RSA private keys + blind index key.</small>
+            <br><small class="text-muted">Encrypts posts, worker skills, messages, reviews, payment and audit details; wraps RSA private keys.</small>
         </div>
     </div>
 </div>

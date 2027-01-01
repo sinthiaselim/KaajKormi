@@ -18,7 +18,7 @@ Verifies:
    - IDOR check (customer cannot edit another user's post)
    - RBAC check (customer/worker denied /admin & /admin/kms; admin allowed)
    - Session hijacking check (changed User-Agent invalidates session & logs event!)
-   - KMS key rotation (RSA, ECC, MAC, BLIND_IDX) re-encrypts DB & keeps everything readable
+   - KMS key rotation (RSA, ECC, MAC) re-encrypts DB & keeps everything readable
    - HMAC tamper detection (modifying a post row in DB fails integrity scanner!)
    - Public Key Distribution API (/api/kms/public-keys) exposes NO private keys
 """
@@ -48,15 +48,14 @@ from crypto.ecc_from_scratch import (
     ecc_encrypt_bytes,
     generate_ecc_keypair,
 )
-from crypto.kms import clear_cache, verify_all_integrity
+from crypto.kms import clear_cache, get_mac_key, verify_all_integrity
 from crypto.rsa_from_scratch import generate_rsa_keypair, rsa_decrypt, rsa_encrypt
 from crypto.sha256_utils import (
-    generate_totp,
+    compute_record_mac,
     hash_password,
     hmac_sha256_hex,
     sha256_hex,
     verify_password,
-    verify_totp,
 )
 
 
@@ -111,11 +110,7 @@ def test_sha256_hmac_vectors():
     assert h1 != h2, "Salted password hashes must differ!"
     assert verify_password("Secret@123", h1)
     assert not verify_password("Wrong@123", h1)
-    # TOTP round-trip
-    sec = b"\x11" * 20
-    code = generate_totp(sec)
-    assert len(code) == 6 and verify_totp(sec, code)
-    print("[PASS] 2. From-scratch SHA-256, HMAC-SHA256, PBKDF2, and TOTP vectors verified.")
+    print("[PASS] 2. From-scratch SHA-256, HMAC-SHA256, and PBKDF2 vectors verified.")
 
 
 def test_rsa_from_scratch():
@@ -153,13 +148,69 @@ def test_ecc_elgamal_from_scratch():
 
 def test_end_to_end_app():
     from app import app
-    from db import get_db_connection
+    from db import get_db_connection, migrate_removed_security_features
     from seed_secure import seed
 
     clear_cache()
     seed()
 
+    conn = get_db_connection()
+    cur = conn.cursor(dictionary=True)
+    cur.execute("ALTER TABLE users ADD COLUMN email_lookup_hash TEXT NOT NULL DEFAULT ''")
+    cur.execute("ALTER TABLE users ADD COLUMN encrypted_totp_secret TEXT NULL")
+    cur.execute("SELECT * FROM users")
+    users = cur.fetchall()
+    for user in users:
+        legacy_email_index = f"legacy-{user['id']}"
+        cur.execute(
+            "UPDATE users SET email_lookup_hash=%s, encrypted_totp_secret=NULL WHERE id=%s",
+            (legacy_email_index, user["id"]),
+        )
+        legacy_tag = compute_record_mac(
+            get_mac_key(conn),
+            "users",
+            user["id"],
+            user["name"],
+            user["email"],
+            legacy_email_index,
+            user["password"],
+            user["role"],
+            user.get("phone"),
+            user.get("address"),
+            user.get("loyalty_points", 0),
+            None,
+            int(bool(user.get("is_active", 1))),
+        )
+        cur.execute("UPDATE users SET integrity_tag=%s WHERE id=%s", (legacy_tag, user["id"]))
+    cur.execute(
+        """
+        INSERT INTO encryption_keys
+            (key_id, algorithm, version, status, encrypted_by_algorithm, public_key,
+             encrypted_private_key, key_fingerprint, created_at, integrity_tag)
+        VALUES ('blind-index-legacy-test', 'BLIND_IDX', 1, 'retired', 'ROOT-ECC',
+                '{}', 'obsolete', 'legacy', '2027-01-01 00:00:00', 'legacy')
+        """
+    )
+    conn.commit()
+    cur.close()
+
+    migrate_removed_security_features(conn)
+    cur = conn.cursor(dictionary=True)
+    cur.execute("PRAGMA table_info(users)")
+    user_columns = {row["name"] for row in cur.fetchall()}
+    assert "email_lookup_hash" not in user_columns
+    assert "encrypted_totp_secret" not in user_columns
+    cur.execute("SELECT COUNT(*) AS count FROM encryption_keys WHERE algorithm = 'BLIND_IDX'")
+    assert cur.fetchone()["count"] == 0
+    cur.execute("PRAGMA foreign_key_check")
+    assert not cur.fetchall()
+    assert verify_all_integrity(conn)["all_valid"]
+    cur.close()
+    conn.close()
+    print("[PASS] Legacy TOTP/blind-index fields migrated; user records and foreign keys preserved.")
+
     client = app.test_client()
+    assert "setup_totp" not in app.view_functions
     ua_ok = {"User-Agent": "CSE447-TestBrowser/1.0"}
 
     # Public key distribution API must never leak private keys
@@ -170,7 +221,7 @@ def test_end_to_end_app():
     assert "private" not in str(pk_json["keys"]).lower()
     assert "d" not in pk_json["keys"]["RSA"]["public_key"]
     assert "d" not in pk_json["keys"]["ECC"]["public_key"]
-    print("[PASS] 5. Public key distribution API verified (zero private key leakage).")
+    print("[PASS] 6. Public key distribution API verified (zero private key leakage).")
 
     # Raw DB must contain ZERO plaintext PII / posts / private keys
     conn = get_db_connection()
@@ -191,12 +242,12 @@ def test_end_to_end_app():
     cur.close()
     assert verify_all_integrity(conn)["all_valid"]
     conn.close()
-    print("[PASS] 6. Raw DB verified: ZERO plaintext PII, posts, passwords, or keys; all HMAC tags valid.")
+    print("[PASS] 7. Raw DB verified: ZERO plaintext PII, posts, passwords, or keys; all HMAC tags valid.")
 
     # CSRF check: POST /login without token must fail 400
     bad_csrf = client.post("/login", data={"email": "admin@kaajkormi.local", "password": "x"}, headers=ua_ok)
     assert bad_csrf.status_code == 400
-    print("[PASS] 7. CSRF protection verified (missing token rejected with HTTP 400).")
+    print("[PASS] 8. CSRF protection verified (missing token rejected with HTTP 400).")
 
     # Register new customer attempting privilege escalation to 'admin' -> forced to 'customer'!
     reg_page = client.get("/register", headers=ua_ok)
@@ -217,6 +268,21 @@ def test_end_to_end_app():
     )
     assert reg_resp.status_code == 200
     assert "Registration successful" in reg_resp.get_data(as_text=True)
+    dup_reg_page = client.get("/register", headers=ua_ok)
+    dup_csrf = extract_csrf(dup_reg_page.get_data(as_text=True))
+    dup_reg = client.post(
+        "/register",
+        data={
+            "csrf_token": dup_csrf,
+            "name": "Duplicate Account",
+            "email": "TARIQ@example.com",
+            "password": "Password1!",
+            "phone": "01700000000",
+        },
+        headers=ua_ok,
+        follow_redirects=True,
+    )
+    assert "already exists" in dup_reg.get_data(as_text=True)
 
     # Login Step 1 -> 2FA Step 2 (wrong OTP rejected, right OTP succeeds)
     login_page = client.get("/login", headers=ua_ok)
@@ -237,16 +303,35 @@ def test_end_to_end_app():
 
     step2 = client.post("/verify-2fa", data={"csrf_token": csrf_2fa, "code": otp}, headers=ua_ok, follow_redirects=True)
     assert "Two-step verification complete" in step2.get_data(as_text=True)
-    print("[PASS] 8. Registration (anti-escalation) + Login + 2FA OTP flow verified.")
+    print("[PASS] 9. Registration (anti-escalation) + encrypted-email lookup + Login + 2FA OTP flow verified.")
 
     # RBAC check: customer MUST be denied /admin & /admin/kms
     rbac_resp = client.get("/admin/kms", headers=ua_ok, follow_redirects=True)
     assert "Access denied" in rbac_resp.get_data(as_text=True)
-    print("[PASS] 9. RBAC verified (customer denied /admin/kms).")
+    print("[PASS] 10. RBAC verified (customer denied /admin/kms).")
 
     # Profile View & Update
     prof_html = client.get("/profile", headers=ua_ok).get_data(as_text=True)
     assert "Tariqul Test" in prof_html and "HMAC Verified" in prof_html
+    assert "Edit Profile" in prof_html and "Change Password" in prof_html
+    assert "My Distributed Asymmetric Keys" not in prof_html
+    assert "Active Sessions" in prof_html and 'name="current_password"' not in prof_html
+    password_page = client.get("/profile/password", headers=ua_ok).get_data(as_text=True)
+    assert 'name="current_password"' in password_page
+    assert 'name="new_password"' in password_page and 'name="confirm_password"' in password_page
+    password_csrf = extract_csrf(password_page)
+    password_mismatch = client.post(
+        "/profile/password",
+        data={
+            "csrf_token": password_csrf,
+            "current_password": "Password1!",
+            "new_password": "NewPassword1!",
+            "confirm_password": "DifferentPassword1!",
+        },
+        headers=ua_ok,
+        follow_redirects=True,
+    )
+    assert "New passwords do not match." in password_mismatch.get_data(as_text=True)
     edit_page = client.get("/profile/edit", headers=ua_ok).get_data(as_text=True)
     csrf = extract_csrf(edit_page)
     upd = client.post(
@@ -263,7 +348,7 @@ def test_end_to_end_app():
     )
     upd_html = upd.get_data(as_text=True)
     assert "Tariqul Updated" in upd_html and "Banani Road 11, Dhaka" in upd_html
-    print("[PASS] 10. Profile view & update (re-encrypted + HMAC verified) passed.")
+    print("[PASS] 11. Profile view & update (re-encrypted + HMAC verified) passed.")
 
     # Post Create, View, Edit, IDOR check
     new_post_html = client.get("/posts/new", headers=ua_ok).get_data(as_text=True)
@@ -308,7 +393,7 @@ def test_end_to_end_app():
     # IDOR check: customer cannot edit post #1 (different author if not owner — post #1 authored by seeded customer)
     idor_resp = client.get("/posts/1/edit", headers=ua_ok, follow_redirects=True)
     assert "do not have permission" in idor_resp.get_data(as_text=True).lower()
-    print("[PASS] 11. Posts create/view/edit + IDOR protection verified.")
+    print("[PASS] 12. Posts create/view/edit + IDOR protection verified.")
 
     # Session hijacking test: same cookie with different User-Agent MUST invalidate session!
     hijack_resp = client.get("/profile", headers={"User-Agent": "EvilAttackerBot/9.9"}, follow_redirects=True)
@@ -316,9 +401,9 @@ def test_end_to_end_app():
     # And original UA cookie should now ALSO be revoked in DB!
     after_resp = client.get("/profile", headers=ua_ok, follow_redirects=True)
     assert "Please log in" in after_resp.get_data(as_text=True)
-    print("[PASS] 12. Anti-session-hijacking binding verified (UA mismatch revoked session).")
+    print("[PASS] 13. Anti-session-hijacking binding verified (UA mismatch revoked session).")
 
-    # Admin login + KMS Key Rotation (RSA + ECC + MAC + BLIND_IDX) with live re-encryption!
+    # Admin login + KMS Key Rotation (RSA + ECC + MAC) with live re-encryption!
     admin_client = app.test_client()
     lp = admin_client.get("/login", headers=ua_ok).get_data(as_text=True)
     csrf = extract_csrf(lp)
@@ -353,7 +438,7 @@ def test_end_to_end_app():
 
     integ_html = admin_client.get("/admin/integrity", headers=ua_ok).get_data(as_text=True)
     assert "ALL INTEGRITY CHECKS PASSED" in integ_html
-    print("[PASS] 13. Admin KMS full key rotation (live re-encryption) & post-rotation verification passed.")
+    print("[PASS] 14. Admin KMS full key rotation (live re-encryption) & post-rotation verification passed.")
 
     # Simulate direct DB tampering and confirm HMAC integrity scanner catches it immediately!
     conn = get_db_connection()
@@ -365,7 +450,7 @@ def test_end_to_end_app():
 
     tamper_html = admin_client.get("/admin/integrity", headers=ua_ok).get_data(as_text=True)
     assert "TAMPER ALERT" in tamper_html and "TAMPERED" in tamper_html
-    print("[PASS] 14. HMAC tamper detection verified (direct DB modification caught!).")
+    print("[PASS] 15. HMAC tamper detection verified (direct DB modification caught!).")
 
 
 def main():
@@ -375,7 +460,7 @@ def main():
         test_rsa_from_scratch()
         test_ecc_elgamal_from_scratch()
         test_end_to_end_app()
-        print("\nALL 14 SECURITY & FUNCTIONAL CHECKS PASSED!")
+        print("\nALL 15 SECURITY & FUNCTIONAL CHECKS PASSED!")
     finally:
         shutil.rmtree(TMP_DIR, ignore_errors=True)
 

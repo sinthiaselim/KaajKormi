@@ -13,7 +13,6 @@ from flask import flash, g, redirect, request, session as flask_session, url_for
 
 from crypto.kms import (
     compute_mac,
-    decrypt_pii,
     encrypt_pii,
     log_audit_event,
     mac_for_challenge,
@@ -30,7 +29,6 @@ from crypto.sha256_utils import (
     random_token,
     sha256_hex,
     verify_otp_hash,
-    verify_totp,
 )
 from db import get_db_connection
 
@@ -403,7 +401,7 @@ def create_2fa_challenge(conn, user_id: int) -> dict:
 
 
 def verify_2fa_challenge(conn, raw_challenge_token: str, submitted_code: str) -> tuple:
-    """Verify either the 6-digit OTP challenge code or the user's optional TOTP code."""
+    """Verify the salted one-time code before creating an authenticated session."""
     if not raw_challenge_token or not submitted_code:
         return False, None, "Verification code is required."
 
@@ -446,19 +444,10 @@ def verify_2fa_challenge(conn, raw_challenge_token: str, submitted_code: str) ->
 
     code = submitted_code.strip()
     otp_ok = verify_otp_hash(code, ch["otp_salt"], ch["otp_hash"])
-
-    # Also allow RFC 6238 TOTP if configured on user account
-    totp_ok = False
     cur.execute("SELECT * FROM users WHERE id = %s", (ch["user_id"],))
     user_row = cur.fetchone()
-    if user_row and user_row.get("encrypted_totp_secret"):
-        try:
-            totp_secret_hex = decrypt_pii(conn, user_row["encrypted_totp_secret"])
-            totp_ok = verify_totp(bytes.fromhex(totp_secret_hex), code)
-        except Exception:
-            totp_ok = False
 
-    if not (otp_ok or totp_ok):
+    if not otp_ok or not user_row:
         new_attempts = int(ch.get("attempts") or 0) + 1
         cur.execute("UPDATE two_factor_challenges SET attempts = %s WHERE id = %s", (new_attempts, ch["id"]))
         log_audit_event(conn, ch["user_id"], "2fa_fail", f"user:{ch['user_id']}", f"Invalid 2FA code (attempt {new_attempts})", client_ip())

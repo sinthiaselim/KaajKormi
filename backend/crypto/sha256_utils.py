@@ -1,14 +1,13 @@
-"""From-scratch SHA-256, HMAC-SHA256, PBKDF2-HMAC-SHA256, and TOTP.
+"""From-scratch SHA-256, HMAC-SHA256, and PBKDF2-HMAC-SHA256.
 
 Implements FIPS 180-4 (SHA-256), RFC 2104 (HMAC), RFC 2898 (PBKDF2),
-and RFC 6238 (TOTP) in pure Python without using hashlib or hmac.
+in pure Python without using hashlib or hmac.
 Only os.urandom / secrets are used for cryptographically secure randomness.
 """
 
 import os
 import secrets
 import struct
-import time
 
 # SHA-256 initial hash values (first 32 bits of fractional parts of sqrt of first 8 primes)
 _H0 = (
@@ -252,29 +251,3 @@ def verify_record_mac(key_bytes: bytes, expected_tag: str, *parts) -> bool:
         return False
     actual = compute_record_mac(key_bytes, *parts)
     return constant_time_equals(actual, expected_tag)
-
-
-def generate_totp(secret_bytes: bytes, time_step: int = 30, digits: int = 6, timestamp: int = None) -> str:
-    """Generate RFC 6238 TOTP code using from-scratch HMAC-SHA256."""
-    if timestamp is None:
-        timestamp = int(time.time())
-    counter = timestamp // time_step
-    msg = struct.pack(">Q", counter)
-    digest = hmac_sha256_bytes(secret_bytes, msg)
-    offset = digest[-1] & 0x0F
-    code = struct.unpack(">I", digest[offset : offset + 4])[0] & 0x7FFFFFFF
-    return str(code % (10 ** digits)).zfill(digits)
-
-
-def verify_totp(secret_bytes: bytes, code: str, window: int = 1, time_step: int = 30, digits: int = 6) -> bool:
-    """Verify a TOTP code allowing +/- window steps of clock drift."""
-    if not code:
-        return False
-    code = code.strip()
-    now = int(time.time())
-    matched = False
-    for delta in range(-window, window + 1):
-        candidate = generate_totp(secret_bytes, time_step=time_step, digits=digits, timestamp=now + delta * time_step)
-        if constant_time_equals(candidate, code):
-            matched = True
-    return matched

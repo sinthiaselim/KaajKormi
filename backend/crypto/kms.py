@@ -1,10 +1,10 @@
 """Key Management Module (KMS) for KaajKormi.
 
 Handles:
-- Key Generation (from-scratch RSA and ECC-secp256k1 keypairs, plus MAC & blind-index keys)
+- Key Generation (from-scratch RSA and ECC-secp256k1 keypairs, plus a MAC key)
 - Key Distribution (public key bundles, fingerprints, per-user cross-wrapped keypairs)
 - Encrypted Key Storage (NO plaintext keys in DB: RSA private keys are encrypted with ECC,
-  ECC private keys are encrypted with RSA, MAC/blind-index keys wrapped asymmetrically)
+  ECC private keys are encrypted with RSA, and MAC keys are wrapped asymmetrically)
 - Key Rotation (generates new key version, retires old key, re-encrypts all affected DB records,
   and refreshes HMAC-SHA256 integrity tags atomically)
 - Integrity Verification & Tamper Detection across all critical database tables
@@ -35,8 +35,6 @@ from .rsa_from_scratch import (
 from .sha256_utils import (
     compute_record_mac,
     constant_time_equals,
-    hmac_sha256_hex,
-    random_bytes,
     random_hex,
     sha256_hex,
     verify_record_mac,
@@ -117,10 +115,9 @@ def _wrap_private_material(algorithm: str, secret_json: str):
     - RSA private keys are encrypted with ROOT ECC (EC-ElGamal).
     - ECC private keys are encrypted with ROOT RSA.
     - MAC keys are encrypted with ROOT RSA.
-    - BLIND_IDX keys are encrypted with ROOT ECC (EC-ElGamal).
     """
     roots = _load_or_create_root_keys()
-    if algorithm in ("RSA", "BLIND_IDX"):
+    if algorithm == "RSA":
         wrapped = ecc_encrypt(secret_json, roots["root_ecc"]["public"])
         return "ROOT-ECC", wrapped
     else:
@@ -164,7 +161,7 @@ def _next_key_version(conn, algorithm: str) -> int:
 def generate_and_store_key(conn, algorithm: str, actor_id=None, status: str = "active") -> dict:
     """Generate a new key, cross-wrap its secret material, and store in DB with HMAC."""
     algorithm = algorithm.upper()
-    if algorithm not in ("RSA", "ECC", "MAC", "BLIND_IDX"):
+    if algorithm not in ("RSA", "ECC", "MAC"):
         raise ValueError(f"Unsupported key algorithm: {algorithm}")
 
     version = _next_key_version(conn, algorithm)
@@ -221,7 +218,7 @@ def generate_and_store_key(conn, algorithm: str, actor_id=None, status: str = "a
 
 
 def ensure_initialized(conn):
-    """Ensure root keystore and initial active RSA, ECC, MAC, and BLIND_IDX keys exist."""
+    """Ensure root keystore and initial active RSA, ECC, and MAC keys exist."""
     _load_or_create_root_keys()
     cursor = conn.cursor(dictionary=True)
     cursor.execute("SELECT algorithm, key_id FROM encryption_keys WHERE status = 'active'")
@@ -229,7 +226,7 @@ def ensure_initialized(conn):
     cursor.close()
 
     changed = False
-    for alg in ("RSA", "ECC", "MAC", "BLIND_IDX"):
+    for alg in ("RSA", "ECC", "MAC"):
         if alg not in existing:
             generate_and_store_key(conn, alg, actor_id=None, status="active")
             changed = True
@@ -398,17 +395,6 @@ def get_mac_key(conn) -> bytes:
     return bytes.fromhex(key["private"]["key_hex"])
 
 
-def get_blind_index_key(conn) -> bytes:
-    key = get_active_key(conn, "BLIND_IDX")
-    return bytes.fromhex(key["private"]["key_hex"])
-
-
-def compute_blind_index(conn, value: str, purpose: str = "email") -> str:
-    """Compute keyed deterministic HMAC-SHA256 blind index for searching encrypted fields."""
-    norm = (value or "").strip().lower()
-    return hmac_sha256_hex(get_blind_index_key(conn), f"{purpose}:{norm}")
-
-
 def compute_mac(conn, *parts) -> str:
     return compute_record_mac(get_mac_key(conn), *parts)
 
@@ -426,13 +412,11 @@ def mac_for_user(conn, row: dict) -> str:
         row["id"],
         row["name"],
         row["email"],
-        row["email_lookup_hash"],
         row["password"],
         row["role"],
         row.get("phone"),
         row.get("address"),
         row.get("loyalty_points", 0),
-        row.get("encrypted_totp_secret"),
         int(bool(row.get("is_active", 1))),
     )
 
@@ -665,11 +649,11 @@ def log_audit_event(conn, actor_id, event_type: str, target: str = "", details: 
 # --- Key Rotation with Live Re-Encryption ---
 
 def rotate_keys(conn, algorithm: str = "ALL", actor_id=None) -> dict:
-    """Rotate RSA, ECC, MAC, BLIND_IDX (or ALL) keys and re-encrypt affected DB records."""
+    """Rotate RSA, ECC, MAC (or ALL) keys and re-encrypt affected DB records."""
     algorithm = algorithm.upper()
     if algorithm == "ALL":
-        targets = ["RSA", "ECC", "MAC", "BLIND_IDX"]
-    elif algorithm in ("RSA", "ECC", "MAC", "BLIND_IDX"):
+        targets = ["RSA", "ECC", "MAC"]
+    elif algorithm in ("RSA", "ECC", "MAC"):
         targets = [algorithm]
     else:
         raise ValueError(f"Invalid rotation algorithm: {algorithm}")
@@ -703,16 +687,15 @@ def rotate_keys(conn, algorithm: str = "ALL", actor_id=None) -> dict:
 
     cursor = conn.cursor(dictionary=True)
 
-    if any(a in targets for a in ("RSA", "MAC", "BLIND_IDX")):
+    if any(a in targets for a in ("RSA", "MAC")):
         cursor.execute("SELECT * FROM users")
         for r in cursor.fetchall():
             item = dict(r)
-            if "RSA" in targets or "BLIND_IDX" in targets:
+            if "RSA" in targets:
                 item["_name"] = safe_decrypt_pii(conn, r["name"], fallback=None)
                 item["_email"] = safe_decrypt_pii(conn, r["email"], fallback=None)
                 item["_phone"] = safe_decrypt_pii(conn, r["phone"], fallback=None) if r.get("phone") is not None else None
                 item["_address"] = safe_decrypt_pii(conn, r["address"], fallback=None) if r.get("address") is not None else None
-                item["_totp"] = safe_decrypt_pii(conn, r["encrypted_totp_secret"], fallback=None) if r.get("encrypted_totp_secret") is not None else None
             reenc_users.append(item)
 
     if any(a in targets for a in ("RSA", "ECC", "MAC")):
@@ -811,19 +794,15 @@ def rotate_keys(conn, algorithm: str = "ALL", actor_id=None) -> dict:
                     u["phone"] = encrypt_pii(conn, u["_phone"])
                 if u.get("_address") is not None:
                     u["address"] = encrypt_pii(conn, u["_address"])
-                if u.get("_totp") is not None:
-                    u["encrypted_totp_secret"] = encrypt_pii(conn, u["_totp"])
-            if "BLIND_IDX" in targets and u.get("_email") is not None:
-                u["email_lookup_hash"] = compute_blind_index(conn, u["_email"], "email")
             u["integrity_tag"] = mac_for_user(conn, u)
             cursor.execute(
                 """
                 UPDATE users
-                SET name=%s, email=%s, email_lookup_hash=%s, phone=%s, address=%s,
-                    encrypted_totp_secret=%s, updated_at=%s, integrity_tag=%s
+                SET name=%s, email=%s, phone=%s, address=%s,
+                    updated_at=%s, integrity_tag=%s
                 WHERE id=%s
                 """,
-                (u["name"], u["email"], u["email_lookup_hash"], u["phone"], u["address"], u["encrypted_totp_secret"], now, u["integrity_tag"], u["id"]),
+                (u["name"], u["email"], u["phone"], u["address"], now, u["integrity_tag"], u["id"]),
             )
         report["reencrypted_counts"]["users"] = len(reenc_users)
 

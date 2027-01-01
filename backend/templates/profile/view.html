@@ -7,7 +7,10 @@
             <h2 style="margin: 0;">My Profile</h2>
             <p class="text-muted" style="margin: 0.25rem 0 0;">Automatically decrypted on retrieval &amp; MAC-verified.</p>
         </div>
-        <a href="{{ url_for('edit_profile') }}" class="btn btn-primary"><i class="fa-solid fa-pen-to-square" style="margin-right: 0.4rem;"></i> Edit Profile</a>
+        <div style="display: flex; gap: 0.75rem; flex-wrap: wrap;">
+            <a href="{{ url_for('edit_profile') }}" class="btn btn-primary"><i class="fa-solid fa-pen-to-square" style="margin-right: 0.4rem;"></i> Edit Profile</a>
+            <a href="{{ url_for('change_password') }}" class="btn btn-outline"><i class="fa-solid fa-key" style="margin-right: 0.4rem;"></i> Change Password</a>
+        </div>
     </div>
 
     <div class="card" style="margin-bottom: 1.5rem;">
@@ -48,78 +51,28 @@
     </div>
     {% endif %}
 
-    {% if user_keys %}
-    <div class="card" style="margin-bottom: 1.5rem;">
-        <h3 style="margin-top: 0;">My Distributed Asymmetric Keys</h3>
-        <p class="text-muted" style="font-size: 0.85rem;">Private keys are stored cross-algorithm encrypted inside the database (never plaintext).</p>
-        <div style="display: grid; gap: 0.75rem;">
-            <div>
-                <span class="badge-rsa">User RSA Public Key</span>
-                <span class="mono" style="margin-left: 0.5rem;">{{ user_keys.rsa_fingerprint }}</span>
-                <small class="text-muted">(private key wrapped with system ECC)</small>
+    <div class="card">
+        <h4>Active Sessions ({{ active_sessions|length }})</h4>
+        <div style="display: flex; flex-direction: column; gap: 0.5rem; margin-bottom: 1rem;">
+            {% for s in active_sessions %}
+            <div style="display: flex; justify-content: space-between; align-items: center; padding: 0.5rem 0.75rem; background: #f8fafc; border-radius: 0.5rem; font-size: 0.8rem;">
+                <div>
+                    <strong>#{{ s.id }}</strong> {% if s.id == current_sess_id %}<span class="badge-mac-ok">Current</span>{% endif %}<br>
+                    <span class="text-muted">Active: {{ s.last_activity }}</span>
+                </div>
+                {% if s.id != current_sess_id %}
+                <form action="{{ url_for('revoke_own_session', sess_id=s.id) }}" method="POST" style="margin: 0;">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                    <button type="submit" class="btn btn-danger" style="padding: 0.25rem 0.6rem; font-size: 0.75rem;">Revoke</button>
+                </form>
+                {% endif %}
             </div>
-            <div>
-                <span class="badge-ecc">User ECC Public Key</span>
-                <span class="mono" style="margin-left: 0.5rem;">{{ user_keys.ecc_fingerprint }}</span>
-                <small class="text-muted">(private key wrapped with system RSA)</small>
-            </div>
+            {% endfor %}
         </div>
-    </div>
-    {% endif %}
-
-    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 1.5rem;">
-        <div class="card">
-            <h3 style="margin-top: 0;">Change Password</h3>
-            <form action="{{ url_for('change_password') }}" method="POST">
-                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-                <div class="form-group">
-                    <label class="form-label">Current Password</label>
-                    <input type="password" name="current_password" class="form-control" required>
-                </div>
-                <div class="form-group">
-                    <label class="form-label">New Password</label>
-                    <input type="password" name="new_password" class="form-control" minlength="8" required>
-                </div>
-                <div class="form-group">
-                    <label class="form-label">Confirm New Password</label>
-                    <input type="password" name="confirm_password" class="form-control" minlength="8" required>
-                </div>
-                <button type="submit" class="btn btn-primary">Update Password &amp; Rotate Sessions</button>
-            </form>
-        </div>
-
-        <div class="card">
-            <h3 style="margin-top: 0;">Two-Factor Authentication (TOTP)</h3>
-            <p class="text-muted" style="font-size: 0.9rem;">
-                Status: <strong>{{ 'Enabled (RSA-encrypted secret in DB)' if profile.has_totp else 'Email/Demo OTP active (optional RFC 6238 TOTP available)' }}</strong>
-            </p>
-            <form action="{{ url_for('setup_totp') }}" method="POST" style="margin-bottom: 1.5rem;">
-                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-                <button type="submit" class="btn btn-outline">{{ 'Regenerate TOTP Secret' if profile.has_totp else 'Enable RFC 6238 TOTP' }}</button>
-            </form>
-
-            <h4>Active Sessions ({{ active_sessions|length }})</h4>
-            <div style="display: flex; flex-direction: column; gap: 0.5rem; margin-bottom: 1rem;">
-                {% for s in active_sessions %}
-                <div style="display: flex; justify-content: space-between; align-items: center; padding: 0.5rem 0.75rem; background: #f8fafc; border-radius: 0.5rem; font-size: 0.8rem;">
-                    <div>
-                        <strong>#{{ s.id }}</strong> {% if s.id == current_sess_id %}<span class="badge-mac-ok">Current</span>{% endif %}<br>
-                        <span class="text-muted">Active: {{ s.last_activity }}</span>
-                    </div>
-                    {% if s.id != current_sess_id %}
-                    <form action="{{ url_for('revoke_own_session', sess_id=s.id) }}" method="POST" style="margin: 0;">
-                        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-                        <button type="submit" class="btn btn-danger" style="padding: 0.25rem 0.6rem; font-size: 0.75rem;">Revoke</button>
-                    </form>
-                    {% endif %}
-                </div>
-                {% endfor %}
-            </div>
-            <form action="{{ url_for('revoke_all_own_sessions') }}" method="POST">
-                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-                <button type="submit" class="btn btn-outline" style="font-size: 0.85rem;">Revoke All Other Sessions</button>
-            </form>
-        </div>
+        <form action="{{ url_for('revoke_all_own_sessions') }}" method="POST">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <button type="submit" class="btn btn-outline" style="font-size: 0.85rem;">Revoke All Other Sessions</button>
+        </form>
     </div>
 </div>
 {% endblock %}

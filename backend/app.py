@@ -4,7 +4,7 @@ Security architecture:
 - Exclusively from-scratch asymmetric encryption (RSA + ECC-ElGamal over secp256k1)
   with ZERO symmetric ciphers used anywhere.
 - From-scratch SHA-256, HMAC-SHA256, PBKDF2-HMAC-SHA256 (salted password hashing),
-  and RFC 6238 TOTP.
+  and salted one-time-password challenges.
 - Full Key Management Module (generation, distribution, cross-wrapped encrypted storage,
   rotation with live re-encryption, revocation).
 - Two-step authentication (2FA), server-side secure session management with anti-hijacking
@@ -28,7 +28,6 @@ from flask import (
 )
 
 from crypto.kms import (
-    compute_blind_index,
     decrypt_content,
     decrypt_pii,
     encrypt_content,
@@ -54,13 +53,11 @@ from crypto.kms import (
 )
 from crypto.sha256_utils import (
     constant_time_equals,
-    generate_totp,
     hash_password,
-    random_bytes,
     random_hex,
     verify_password,
 )
-from db import get_active_engine, get_db_connection, init_db
+from db import get_active_engine, get_db_connection, init_db, migrate_removed_security_features
 from security import (
     DEMO_SHOW_OTP,
     PENDING_2FA_COOKIE_NAME,
@@ -108,6 +105,7 @@ def _bootstrap():
         if conn:
             try:
                 ensure_initialized(conn)
+                migrate_removed_security_features(conn)
             finally:
                 conn.close()
     except Exception as exc:
@@ -143,6 +141,22 @@ def _decrypt_user_summary(conn, row: dict) -> dict:
         "created_at": row.get("created_at"),
         "mac_valid": mac_ok,
     }
+
+
+def _find_user_by_email(conn, email: str, exclude_user_id=None):
+    """Find a user by decrypting stored emails instead of maintaining an index."""
+    cur = conn.cursor(dictionary=True)
+    cur.execute("SELECT * FROM users")
+    try:
+        for row in cur.fetchall():
+            if exclude_user_id is not None and row["id"] == exclude_user_id:
+                continue
+            stored_email = safe_decrypt_pii(conn, row["email"], fallback=None)
+            if stored_email and stored_email.strip().lower() == email:
+                return row
+        return None
+    finally:
+        cur.close()
 
 
 def _validate_password_strength(pw: str):
@@ -236,11 +250,7 @@ def login():
         conn = get_db_connection()
         try:
             ensure_initialized(conn)
-            email_blind = compute_blind_index(conn, email, "email")
-            cur = conn.cursor(dictionary=True)
-            cur.execute("SELECT * FROM users WHERE email_lookup_hash = %s", (email_blind,))
-            user = cur.fetchone()
-            cur.close()
+            user = _find_user_by_email(conn, email)
 
             if not user:
                 log_audit_event(conn, None, "login_fail", "email_lookup", "Unknown account login attempt", client_ip())
@@ -269,13 +279,11 @@ def login():
 
             # Step 1 passed -> create Step 2 (2FA OTP) challenge
             challenge = create_2fa_challenge(conn, user["id"])
-            has_totp = bool(user.get("encrypted_totp_secret"))
 
             if DEMO_SHOW_OTP:
                 flask_session["_demo_otp"] = challenge["otp"]
             else:
                 flask_session.pop("_demo_otp", None)
-            flask_session["_2fa_has_totp"] = has_totp
 
             resp = redirect(url_for("verify_2fa"))
             resp.set_cookie(
@@ -320,7 +328,6 @@ def verify_2fa():
                 return render_template(
                     "auth/verify_2fa.html",
                     demo_otp=flask_session.get("_demo_otp") if DEMO_SHOW_OTP else None,
-                    has_totp=flask_session.get("_2fa_has_totp", False),
                 )
 
             # Rotate into a brand-new server-side session token (prevents fixation)
@@ -332,7 +339,6 @@ def verify_2fa():
             conn.commit()
 
             flask_session.pop("_demo_otp", None)
-            flask_session.pop("_2fa_has_totp", None)
             resp = _redirect_for_role(user_row["role"])
             resp.delete_cookie(PENDING_2FA_COOKIE_NAME, path="/")
             attach_session_cookie(resp, raw_session_token)
@@ -344,7 +350,6 @@ def verify_2fa():
     return render_template(
         "auth/verify_2fa.html",
         demo_otp=flask_session.get("_demo_otp") if DEMO_SHOW_OTP else None,
-        has_totp=flask_session.get("_2fa_has_totp", False),
     )
 
 
@@ -375,9 +380,7 @@ def register():
         cur = conn.cursor()
         try:
             ensure_initialized(conn)
-            email_blind = compute_blind_index(conn, email, "email")
-            cur.execute("SELECT id FROM users WHERE email_lookup_hash = %s", (email_blind,))
-            if cur.fetchone():
+            if _find_user_by_email(conn, email):
                 flash("An account with this email already exists.", "danger")
                 return render_template("auth/register.html")
 
@@ -393,11 +396,11 @@ def register():
             cur.execute(
                 """
                 INSERT INTO users
-                    (name, email, email_lookup_hash, password, role, phone, address,
-                     loyalty_points, encrypted_totp_secret, is_active, updated_at, integrity_tag)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, 0, NULL, 1, %s, 'PENDING')
+                    (name, email, password, role, phone, address,
+                     loyalty_points, is_active, updated_at, integrity_tag)
+                VALUES (%s, %s, %s, %s, %s, %s, 0, 1, %s, 'PENDING')
                 """,
-                (enc_name, enc_email, email_blind, pw_hash, role, enc_phone, enc_address, now_str),
+                (enc_name, enc_email, pw_hash, role, enc_phone, enc_address, now_str),
             )
             user_id = cur.lastrowid
 
@@ -405,13 +408,11 @@ def register():
                 "id": user_id,
                 "name": enc_name,
                 "email": enc_email,
-                "email_lookup_hash": email_blind,
                 "password": pw_hash,
                 "role": role,
                 "phone": enc_phone,
                 "address": enc_address,
                 "loyalty_points": 0,
-                "encrypted_totp_secret": None,
                 "is_active": 1,
             }
             cur.execute("UPDATE users SET integrity_tag = %s WHERE id = %s", (mac_for_user(conn, u_row), user_id))
@@ -486,7 +487,6 @@ def view_profile():
         cur.execute("SELECT * FROM users WHERE id = %s", (g.current_user["id"],))
         user_row = cur.fetchone()
         profile = _decrypt_user_summary(conn, user_row)
-        profile["has_totp"] = bool(user_row.get("encrypted_totp_secret"))
 
         worker_profile = None
         if user_row["role"] == "worker":
@@ -496,9 +496,6 @@ def view_profile():
                 worker_profile = dict(w)
                 worker_profile["skills_dec"] = safe_decrypt_content(conn, w["skills"]) if w.get("skills") else ""
                 worker_profile["mac_valid"] = constant_time_equals(mac_for_worker(conn, w), w.get("integrity_tag") or "")
-
-        cur.execute("SELECT * FROM user_keys WHERE user_id = %s", (user_row["id"],))
-        user_keys = cur.fetchone()
 
         cur.execute(
             "SELECT id, created_at, last_activity, expires_at, is_revoked, integrity_tag FROM sessions WHERE user_id = %s AND is_revoked = 0 ORDER BY last_activity DESC",
@@ -512,7 +509,6 @@ def view_profile():
             "profile/view.html",
             profile=profile,
             worker_profile=worker_profile,
-            user_keys=user_keys,
             active_sessions=active_sessions,
             current_sess_id=current_sess_id,
         )
@@ -542,18 +538,14 @@ def edit_profile():
             if not name or not email or not phone:
                 flash("Name, email, and phone are required.", "danger")
             else:
-                new_blind = compute_blind_index(conn, email, "email")
-                if new_blind != user_row["email_lookup_hash"]:
-                    cur.execute("SELECT id FROM users WHERE email_lookup_hash = %s AND id != %s", (new_blind, user_row["id"]))
-                    if cur.fetchone():
-                        flash("That email address is already in use.", "danger")
-                        cur.close()
-                        return redirect(url_for("edit_profile"))
+                if _find_user_by_email(conn, email, exclude_user_id=user_row["id"]):
+                    flash("That email address is already in use.", "danger")
+                    cur.close()
+                    return redirect(url_for("edit_profile"))
 
                 # Re-encrypt updated profile PII with fresh RSA padding
                 user_row["name"] = encrypt_pii(conn, name)
                 user_row["email"] = encrypt_pii(conn, email)
-                user_row["email_lookup_hash"] = new_blind
                 user_row["phone"] = encrypt_pii(conn, phone)
                 user_row["address"] = encrypt_pii(conn, address)
                 user_row["integrity_tag"] = mac_for_user(conn, user_row)
@@ -562,12 +554,12 @@ def edit_profile():
                 cur.execute(
                     """
                     UPDATE users
-                    SET name=%s, email=%s, email_lookup_hash=%s, phone=%s, address=%s,
+                    SET name=%s, email=%s, phone=%s, address=%s,
                         updated_at=%s, integrity_tag=%s
                     WHERE id=%s
                     """,
                     (
-                        user_row["name"], user_row["email"], user_row["email_lookup_hash"],
+                        user_row["name"], user_row["email"],
                         user_row["phone"], user_row["address"], now_str, user_row["integrity_tag"], user_row["id"],
                     ),
                 )
@@ -609,21 +601,24 @@ def edit_profile():
         conn.close()
 
 
-@app.route("/profile/password", methods=["POST"])
+@app.route("/profile/password", methods=["GET", "POST"])
 @login_required
 def change_password():
+    if request.method == "GET":
+        return render_template("profile/change_password.html")
+
     current_pw = request.form.get("current_password", "")
     new_pw = request.form.get("new_password", "")
     confirm_pw = request.form.get("confirm_password", "")
 
     if new_pw != confirm_pw:
         flash("New passwords do not match.", "danger")
-        return redirect(url_for("view_profile"))
+        return redirect(url_for("change_password"))
 
     ok, msg = _validate_password_strength(new_pw)
     if not ok:
         flash(msg, "danger")
-        return redirect(url_for("view_profile"))
+        return redirect(url_for("change_password"))
 
     conn = get_db_connection()
     try:
@@ -633,7 +628,7 @@ def change_password():
         if not verify_password(current_pw, user_row["password"]):
             cur.close()
             flash("Current password is incorrect.", "danger")
-            return redirect(url_for("view_profile"))
+            return redirect(url_for("change_password"))
 
         user_row["password"] = hash_password(new_pw)
         user_row["integrity_tag"] = mac_for_user(conn, user_row)
@@ -653,31 +648,6 @@ def change_password():
         attach_session_cookie(resp, new_token)
         flash("Password changed and all previous sessions rotated.", "success")
         return resp
-    finally:
-        conn.close()
-
-
-@app.route("/profile/totp/setup", methods=["POST"])
-@login_required
-def setup_totp():
-    conn = get_db_connection()
-    try:
-        secret_hex = random_bytes(20).hex()
-        cur = conn.cursor(dictionary=True)
-        cur.execute("SELECT * FROM users WHERE id = %s", (g.current_user["id"],))
-        user_row = cur.fetchone()
-        user_row["encrypted_totp_secret"] = encrypt_pii(conn, secret_hex)
-        user_row["integrity_tag"] = mac_for_user(conn, user_row)
-        cur.execute(
-            "UPDATE users SET encrypted_totp_secret=%s, integrity_tag=%s WHERE id=%s",
-            (user_row["encrypted_totp_secret"], user_row["integrity_tag"], user_row["id"]),
-        )
-        cur.close()
-        log_audit_event(conn, user_row["id"], "totp_configured", f"user:{user_row['id']}", "RFC 6238 TOTP secret stored RSA-encrypted", client_ip())
-        conn.commit()
-        current_code = generate_totp(bytes.fromhex(secret_hex))
-        flash(f"TOTP enabled (encrypted with RSA in DB). Secret (hex): {secret_hex} — current code: {current_code}", "success")
-        return redirect(url_for("view_profile"))
     finally:
         conn.close()
 
