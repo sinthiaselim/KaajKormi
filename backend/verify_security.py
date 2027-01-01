@@ -305,6 +305,25 @@ def test_end_to_end_app():
     assert "Two-step verification complete" in step2.get_data(as_text=True)
     print("[PASS] 9. Registration (anti-escalation) + encrypted-email lookup + Login + 2FA OTP flow verified.")
 
+    pending_client = app.test_client()
+    for _ in range(2):
+        pending_login_page = pending_client.get("/login", headers=ua_ok)
+        pending_csrf = extract_csrf(pending_login_page.get_data(as_text=True))
+        pending_login = pending_client.post(
+            "/login",
+            data={"csrf_token": pending_csrf, "email": "tariq@example.com", "password": "Password1!"},
+            headers=ua_ok,
+        )
+        assert pending_login.status_code == 302 and pending_login.headers["Location"].endswith("/verify-2fa")
+    from db import get_db_connection
+    challenge_conn = get_db_connection()
+    try:
+        challenge_report = verify_all_integrity(challenge_conn)
+        assert not challenge_report["tables"]["two_factor_challenges"]["tampered_ids"]
+    finally:
+        challenge_conn.close()
+    print("[PASS] Replaced OTP challenges retain valid integrity tags.")
+
     # RBAC check: customer MUST be denied /admin & /admin/kms
     rbac_resp = client.get("/admin/kms", headers=ua_ok, follow_redirects=True)
     assert "Access denied" in rbac_resp.get_data(as_text=True)

@@ -374,9 +374,23 @@ def create_2fa_challenge(conn, user_id: int) -> dict:
     }
     integrity_tag = mac_for_challenge(conn, row_data)
 
+    pending_cur = conn.cursor(dictionary=True)
+    pending_cur.execute("SELECT * FROM two_factor_challenges WHERE user_id = %s AND used = 0", (user_id,))
+    pending_challenges = pending_cur.fetchall()
+    pending_cur.close()
+
     cur = conn.cursor()
-    # Invalidate older unused challenges for the same user
-    cur.execute("UPDATE two_factor_challenges SET used = 1 WHERE user_id = %s AND used = 0", (user_id,))
+    for pending in pending_challenges:
+        if not constant_time_equals(mac_for_challenge(conn, pending), pending.get("integrity_tag") or ""):
+            cur.close()
+            raise RuntimeError(f"Cannot replace challenge {pending['id']}: integrity check failed.")
+        pending["used"] = 1
+        pending_tag = mac_for_challenge(conn, pending)
+        cur.execute(
+            "UPDATE two_factor_challenges SET used = 1, integrity_tag = %s WHERE id = %s",
+            (pending_tag, pending["id"]),
+        )
+
     cur.execute(
         """
         INSERT INTO two_factor_challenges
