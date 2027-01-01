@@ -12,7 +12,7 @@
     <a href="{{ url_for('admin_audit') }}" class="btn btn-outline">Audit Logs</a>
 </div>
 
-<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 1.25rem; margin-bottom: 1.5rem;">
+<div style="margin-bottom: 1.5rem;">
     <div class="card">
         <h3 style="margin-top: 0;">Rotate Keys &amp; Re-Encrypt DB</h3>
         <p class="text-muted" style="font-size: 0.85rem;">Generates new key version(s), retires previous version(s), re-encrypts all affected records, and refreshes HMAC-SHA256 tags atomically.</p>
@@ -25,20 +25,6 @@
                 <option value="MAC">Rotate MAC key only (re-signs all rows)</option>
             </select>
             <button type="submit" class="btn btn-primary">Rotate Now</button>
-        </form>
-    </div>
-
-    <div class="card">
-        <h3 style="margin-top: 0;">Generate Standby Keypair</h3>
-        <p class="text-muted" style="font-size: 0.85rem;">Creates a fresh from-scratch keypair, cross-wraps private material with the opposite asymmetric root key, and saves it with HMAC.</p>
-        <form action="{{ url_for('admin_kms_generate') }}" method="POST" style="display: flex; gap: 0.5rem;">
-            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-            <select name="algorithm" class="form-select" style="flex: 1;">
-                <option value="RSA">RSA (from scratch)</option>
-                <option value="ECC">ECC-ElGamal secp256k1</option>
-                <option value="MAC">HMAC-SHA256 Key</option>
-            </select>
-            <button type="submit" class="btn btn-outline">Generate</button>
         </form>
     </div>
 </div>

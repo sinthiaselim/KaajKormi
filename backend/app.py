@@ -33,7 +33,6 @@ from crypto.kms import (
     encrypt_content,
     encrypt_pii,
     ensure_initialized,
-    generate_and_store_key,
     get_active_key,
     get_public_keys_bundle,
     log_audit_event,
@@ -1696,24 +1695,6 @@ def admin_kms():
         return render_template("admin/kms.html", keys=keys, pub_keys=pub_keys)
     finally:
         conn.close()
-
-
-@app.route("/admin/kms/generate", methods=["POST"])
-@role_required("admin")
-def admin_kms_generate():
-    alg = request.form.get("algorithm", "RSA").upper()
-    conn = get_db_connection()
-    try:
-        new_k = generate_and_store_key(conn, alg, actor_id=g.current_user["id"], status="retired")
-        log_audit_event(conn, g.current_user["id"], "key_generated", new_k["key_id"], f"Generated standby {alg} v{new_k['version']}", client_ip())
-        conn.commit()
-        flash(f"Generated new {alg} keypair ({new_k['key_id']}), cross-wrapped and stored encrypted in DB.", "success")
-    except Exception as e:
-        conn.rollback()
-        flash(f"Key generation failed: {e}", "danger")
-    finally:
-        conn.close()
-    return redirect(url_for("admin_kms"))
 
 
 @app.route("/admin/kms/rotate", methods=["POST"])

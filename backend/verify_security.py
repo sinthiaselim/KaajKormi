@@ -438,6 +438,9 @@ def test_end_to_end_app():
     assert "Admin Security Console" in s2.get_data(as_text=True)
 
     kms_html = admin_client.get("/admin/kms", headers=ua_ok).get_data(as_text=True)
+    assert "Rotate Keys &amp; Re-Encrypt DB" in kms_html
+    assert "Generate Standby Keypair" not in kms_html
+    assert "admin_kms_generate" not in app.view_functions
     csrf = extract_csrf(kms_html)
     rot_resp = admin_client.post(
         "/admin/kms/rotate",
